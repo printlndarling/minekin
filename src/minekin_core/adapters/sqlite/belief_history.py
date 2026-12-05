@@ -1,4 +1,7 @@
-"""Beliefs about one account, read deterministically from the ledger that recorded them.
+"""Beliefs, read deterministically from the ledger that recorded them.
+
+Two callers read this ledger: the request builder, asking about one account that
+just spoke, and the Dashboard, asking what the Kin concludes about anyone.
 
 Slice C's person face of `docs/memory-gateway-implementation-plan.md`: when a known
 account speaks again, the next request carries what the Kin concluded about that
@@ -132,6 +135,87 @@ def read_actor_beliefs(
         records.append(record)
     packet["records"] = records
     packet["records_omitted_within_scan"] = omitted + mismatched
+    packet["skipped_unreadable"] = skipped
+    if records:
+        packet["status"] = "found"
+    return packet
+
+
+def read_recent_beliefs(
+    database: Path,
+    *,
+    kin_id: str,
+    limit: int = RECORD_LIMIT,
+) -> dict[str, object]:
+    """Every account's current beliefs, newest first, for a view that names them all.
+
+    The per-account reader exists for one request's speakers; this one is for an
+    operator asking what the Kin thinks of anyone. The shared window is the
+    difference that needs care: a revision may only hide the row it names when
+    that row belongs to the same subject, otherwise one account's conclusion
+    could erase another's from the list. The records carry the subject so a
+    panel can group them without knowing who was asked about.
+    """
+
+    packet: dict[str, object] = {
+        "retriever_version": "beliefs-overview-v1",
+        "status": "not_retrieved",
+        "freshness": "historical",
+        "reading_rule": "kin_conclusion_not_world_fact",
+        "scan_limit": SCAN_LIMIT,
+        "record_limit": limit,
+        "records_omitted_within_scan": 0,
+        "skipped_unreadable": 0,
+        "records": [],
+    }
+    if not database.is_file():
+        packet["status"] = "ledger_missing"
+        return packet
+    try:
+        connection = connect_reader(database)
+        try:
+            rows = connection.execute(
+                "SELECT position,event_id,run_id,observed_at_utc,source,trust_class,"
+                "substr(payload_json,1,4097) AS payload_json,payload_hash "
+                "FROM event WHERE kin_id=? AND event_type=? "
+                "ORDER BY position DESC LIMIT ?",
+                (kin_id, BELIEF_RECORDED, SCAN_LIMIT),
+            ).fetchall()
+        finally:
+            connection.close()
+    except (sqlite3.Error, MinekinError, OSError):
+        packet["status"] = "ledger_unavailable"
+        return packet
+    recorded: list[tuple[dict[str, object], str]] = []
+    skipped = 0
+    for row in rows:
+        decoded = _record(row)
+        if decoded is None:
+            skipped += 1
+            continue
+        recorded.append(decoded)
+    subject_by_event: dict[str, str] = {}
+    for record, _ in recorded:
+        event_id = record["event_id"]
+        subject = record["subject"]
+        if isinstance(event_id, str) and isinstance(subject, str):
+            subject_by_event[event_id] = subject
+    replaced = {
+        supersedes_ref
+        for record, supersedes_ref in recorded
+        if supersedes_ref and subject_by_event.get(supersedes_ref) == record["subject"]
+    }
+    records: list[dict[str, object]] = []
+    omitted = 0
+    for record, _ in recorded:
+        if record["event_id"] in replaced:
+            continue
+        if len(records) >= limit:
+            omitted += 1
+            continue
+        records.append(record)
+    packet["records"] = records
+    packet["records_omitted_within_scan"] = omitted
     packet["skipped_unreadable"] = skipped
     if records:
         packet["status"] = "found"

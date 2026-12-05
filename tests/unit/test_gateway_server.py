@@ -22,6 +22,7 @@ import pytest
 
 from gateway.config_write import CONFIG_PATH, CONFIG_SAVE_PATH
 from gateway.identity import IDENTITY_PATH, RENAME_PATH
+from gateway.memory_read import MEMORY_PATH
 from gateway.model_test import MODEL_TEST_PATH
 from gateway.readmodel import (
     ALERTS_PATH,
@@ -225,6 +226,7 @@ def test_the_route_table_lists_the_reads_and_the_three_writes(
     assert f"GET {CONFIG_PATH}" in lines
     assert f"GET {SESSION_PATH}" in lines
     assert f"GET {RECIPE_PATH}" in lines
+    assert f"GET {MEMORY_PATH}" in lines
     assert not [line for line in lines if re.search(r"\b(PUT|PATCH|DELETE)\b", line)]
 
 

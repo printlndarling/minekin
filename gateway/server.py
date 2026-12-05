@@ -44,6 +44,7 @@ from gateway.identity import (
     refusal,
     rename_from_request,
 )
+from gateway.memory_read import MEMORY_PATH, memory_read
 from gateway.model_test import MAX_BODY_BYTES as MAX_MODEL_TEST_BODY_BYTES
 from gateway.model_test import MODEL_TEST_PATH, test_from_request
 from gateway.model_test import SCHEMA as MODEL_TEST_SCHEMA
@@ -83,11 +84,12 @@ TIMELINE_PARAMETER = "limit"
 
 #: The whole authorized surface, methods and all: the three frozen reads, the identity
 #: read the rename form reviews, the config read the settings form reviews, the goal read the
-#: task panel reviews, the session read, the recipe-coverage read the boundary panel reviews, and
-#: the explicit rename, config save, model test and stop requests. `--routes`
-#: prints this so the verb scan sees a POST only where one is sanctioned. The goal and recipe paths
-#: are reads only — setting a goal stays the config write's job, and the recipe catalog is product
-#: data no operator edits.
+#: task panel reviews, the session read, the recipe-coverage read the boundary panel reviews,
+#: the memory read the memory panel shows, and the explicit rename, config save, model test and
+#: stop requests. `--routes` prints this so the verb scan sees a POST only where one is
+#: sanctioned. The goal, recipe and memory paths are reads only — setting a goal stays the
+#: config write's job, the recipe catalog is product data no operator edits, and memory is
+#: written by the judging sites in Core, never from this surface.
 ROUTE_TABLE: tuple[tuple[str, str], ...] = (
     *(("GET", path) for path in ROUTES),
     ("GET", IDENTITY_PATH),
@@ -104,6 +106,7 @@ ROUTE_TABLE: tuple[tuple[str, str], ...] = (
     ("GET", JOB_PATH),
     ("POST", START_PATH),
     ("GET", RECIPE_PATH),
+    ("GET", MEMORY_PATH),
 )
 
 
@@ -155,6 +158,9 @@ class ReadService:
 
     def recipes(self) -> dict[str, Any]:
         return recipe_read(clock=self._clock)
+
+    def memory(self) -> dict[str, Any]:
+        return memory_read(self._root, kin_selector=self._kin_selector, clock=self._clock)
 
     def save_config(self, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
         return save_from_request(self._root, body=body)
@@ -329,6 +335,9 @@ class ReadRequestHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == RECIPE_PATH:
             self._respond(HTTPStatus.OK, self.service.recipes())
+            return
+        if parsed.path == MEMORY_PATH:
+            self._respond(HTTPStatus.OK, self.service.memory())
             return
         self._respond(HTTPStatus.NOT_FOUND, {"error": f"{parsed.path} is not a read model path"})
 
