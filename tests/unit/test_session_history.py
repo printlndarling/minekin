@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import cast
@@ -369,3 +370,19 @@ def test_managed_mind_reloads_prior_history_without_restoring_actions(
     assert not first.goal_met
     assert "event-current" not in json.dumps(first.session_history)
     assert target.read_bytes() == before
+
+
+def test_the_prompt_names_the_session_history_keys_the_mind_builds(database: Path) -> None:
+    """A prompt that tells the model to read a field the packet does not carry
+    is a silent loss: the model looks for a key that is not there.
+
+    Every `session_history.<name>` in the system prompt must be a key the
+    resume packet actually has.
+    """
+
+    from minekin_core.adapters.model.openai_compatible import SYSTEM_PROMPT
+
+    resumed = mind_for_run("kin-one", {}, kin_dir=database.parent)
+    named = set(re.findall(r"session_history\.([a-z_]+)", SYSTEM_PROMPT))
+    assert named
+    assert named <= set(resumed.session_history)

@@ -86,7 +86,7 @@ SYSTEM_PROMPT: str = (
     "skill_experiences records past attempts, including failures and uncertainty: use them "
     "as revisable experience when considering alternatives, not proof that the same action "
     "will succeed now. Recheck current observations and feasible skills; never replay old input. "
-    "session_history.unfinished_commitments are intentions this Kin recorded earlier — its own "
+    "session_history.commitments are intentions this Kin recorded earlier — its own "
     "words kept for later — not current facts and not permission: recheck the current "
     "observation before acting on one. session_history.place_history lists spots this Kin's "
     "steps concluded at in earlier sessions that named the same server profile; the ledger "
