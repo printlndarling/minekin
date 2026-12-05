@@ -229,8 +229,37 @@ def test_the_mind_resumes_with_the_place_packet_for_the_world_it_was_told(
     assert place_packet["status"] == "world_unknown"
 
 
+def test_same_profile_places_are_carried_as_unconfirmed_world_memory(tmp_path: Path) -> None:
+    """A server profile is not a save key.
+
+    The ledger records which profile a run joined, not which save answered. Two
+    saves behind one profile are indistinguishable here, and inventing a key
+    would add a fact this storage does not have. The packet therefore says
+    `unconfirmed` instead of letting `same_profile` read as "same world".
+    """
+
+    database = _database(tmp_path)
+    _world(database, "run-a")
+    _step(database, "run-a", {"x": 1, "y": 64, "z": 1})
+
+    packet = recall_place_history(database, kin_id="kin-one", current_server_profile_id=WORLD)
+
+    assert packet["world_identity"] == "unconfirmed"
+    assert packet["world_identity_reason"] == "profile_is_not_a_save_key"
+    assert _places(packet) == [{"x": 1, "y": 64, "z": 1}]
+
+
+def test_an_unnamed_current_profile_has_no_world_identity(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    packet = recall_place_history(database, kin_id="kin-one", current_server_profile_id="")
+    assert packet["world_identity"] == "unknown"
+    assert packet["world_identity_reason"] == "current_profile_unnamed"
+
+
 def test_the_model_is_told_a_remembered_place_is_memory_not_a_walk_target() -> None:
     from minekin_core.adapters.model.openai_compatible import SYSTEM_PROMPT
 
     assert "session_history.place_history" in SYSTEM_PROMPT
+    assert "same server profile" in SYSTEM_PROMPT
+    assert "cannot tell whether that profile held the same save" in SYSTEM_PROMPT
     assert "it never widens what move_to may name" in SYSTEM_PROMPT

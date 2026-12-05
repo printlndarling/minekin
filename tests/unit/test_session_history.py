@@ -166,12 +166,18 @@ def test_the_last_session_names_its_world_and_is_compared_against_the_current_on
     assert isinstance(record_out, dict)
     assert record_out["server_profile_id"] == "world-a"
     assert same["current_world_applicability"] == "same_profile"
+    # A profile is where the client connected, not which save answered. The
+    # packet says that limit instead of letting "same profile" imply a save.
+    assert same["world_identity"] == "unconfirmed"
+    assert same["world_identity_reason"] == "profile_is_not_a_save_key"
 
     different = read_last_session(database, kin_id="kin-one", current_server_profile_id="world-b")
     assert different["current_world_applicability"] == "different_profile"
+    assert different["world_identity"] == "unknown"
 
     unnamed = read_last_session(database, kin_id="kin-one")
     assert unnamed["current_world_applicability"] == "unknown"
+    assert unnamed["world_identity"] == "unknown"
 
 
 def test_a_world_name_no_core_event_supports_stays_empty(database: Path) -> None:

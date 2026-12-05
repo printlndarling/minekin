@@ -11,9 +11,15 @@ A coordinate is only a place inside the world it was read in. So a row is carrie
 only when its run named the same server profile the caller says is current; a row
 from another profile, or from a run that named none, is counted and left out, and a
 caller that cannot say which world is current gets `world_unknown` rather than
-coordinates that might belong to somewhere else. What the packet carries is a past
-occurrence — where the body stood when a verdict was read — never proof that
-anything is still there.
+coordinates that might belong to somewhere else.
+
+A profile is not a save key. Two saves can answer behind one profile, and the
+ledger holds no fact that tells them apart. The packet therefore reports
+`world_identity: unconfirmed` with the reason `profile_is_not_a_save_key` when it
+carries places from the same profile. Adding a real key means recording a world
+identity the ledger does not have today. What the packet carries is a past
+occurrence, where the body stood when a verdict was read, never proof that anything
+is still there.
 """
 
 from __future__ import annotations
@@ -56,6 +62,11 @@ def recall_place_history(
         "status": "not_retrieved",
         "freshness": "historical",
         "current_world_applicability": "unknown",
+        # A profile is where the client connected, not which save answered.
+        # The ledger has no fact that can tell two saves behind one profile
+        # apart, so the packet states that limit instead of implying a match.
+        "world_identity": "unknown",
+        "world_identity_reason": "current_profile_unnamed",
         "anchor": {"kind": "world_scope", "value": current_server_profile_id},
         "scan_limit": SCAN_LIMIT,
         "record_limit": limit,
@@ -134,6 +145,8 @@ def recall_place_history(
     packet["records_without_world"] = no_world
     packet["skipped_unreadable"] = skipped
     packet["current_world_applicability"] = "same_profile"
+    packet["world_identity"] = "unconfirmed"
+    packet["world_identity_reason"] = "profile_is_not_a_save_key"
     if records:
         packet["status"] = "found"
     return packet

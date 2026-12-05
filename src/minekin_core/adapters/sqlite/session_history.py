@@ -124,13 +124,20 @@ def read_last_session(
     Which world the last session was for comes from that run's own
     `AuthPolicyFrozen` event, and a caller that says which profile is current gets
     the comparison the packet was already shaped for (`same_profile`/
-    `different_profile`); every other case stays `unknown`.
+    `different_profile`); every other case stays `unknown`. A profile is not a
+    save key: the same profile can host a different save, and no event names one.
+    When the profiles match the packet therefore says `world_identity:
+    unconfirmed` with the reason, instead of letting the profile comparison read
+    as a save comparison.
     """
     packet: dict[str, object] = {
         "retriever_version": "last-session-v1",
         "status": "not_retrieved",
         "freshness": "historical",
         "current_world_applicability": "unknown",
+        # A profile is not a save key; the packet reports what it can prove.
+        "world_identity": "unknown",
+        "world_identity_reason": "current_profile_unnamed",
         "world_facts": "not_retrieved",
         "record": None,
         "skill_experiences": read_skill_experiences(
@@ -206,9 +213,14 @@ def read_last_session(
         "server_profile_id": server_profile_id,
     }
     if server_profile_id and current_server_profile_id:
-        packet["current_world_applicability"] = (
-            "same_profile"
-            if server_profile_id == current_server_profile_id
-            else "different_profile"
-        )
+        if server_profile_id == current_server_profile_id:
+            packet["current_world_applicability"] = "same_profile"
+            # The profile matches, and that is all the ledger can prove. Two
+            # saves can answer behind one profile; calling this a save match
+            # would be a claim no recorded fact supports.
+            packet["world_identity"] = "unconfirmed"
+            packet["world_identity_reason"] = "profile_is_not_a_save_key"
+        else:
+            packet["current_world_applicability"] = "different_profile"
+            packet["world_identity_reason"] = "different_profile"
     return packet
