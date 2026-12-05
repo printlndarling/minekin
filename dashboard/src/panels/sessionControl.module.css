@@ -52,6 +52,38 @@
   color: var(--text);
 }
 
+.pauseBlock {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+
+.pauseButtons {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.secondary {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.secondary:disabled {
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+
 .form {
   display: grid;
   gap: 8px;

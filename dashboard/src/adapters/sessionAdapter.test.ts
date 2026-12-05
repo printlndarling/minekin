@@ -4,6 +4,7 @@ import {
   CSRF_HEADER,
   SESSION_ENDPOINTS,
   createGatewayAdapter,
+  decodePausePayload,
   decodeSessionPayload,
   decodeStopPayload,
 } from "./gatewayAdapter";
@@ -248,6 +249,162 @@ describe("gateway 会话读取与停止（真实传输 + CSRF 回显）", () => 
     if (!stopDecoded.ok) return;
     expect(stopDecoded.result.state).toBe("unresolved");
     expect(stopDecoded.result.report.status).toBe("blocked");
+  });
+});
+
+describe("会话暂停与恢复：读口的暂停对象与两次控制写入", () => {
+  const BASE = "http://127.0.0.1:8000";
+
+  function pausedSession(state: string, controls: readonly string[]): Record<string, unknown> {
+    return {
+      ...buildMockSession("healthy_run_07", Date.now()),
+      availableControls: ["stop", "start", ...controls],
+      unavailableControls: {},
+      pause: {
+        state,
+        reason: "",
+        requestedAt: state === "pausing" || state === "paused" ? "2026-12-06T00:00:00Z" : "",
+        appliedAt: state === "paused" ? "2026-12-06T00:00:01Z" : "",
+      },
+    };
+  }
+
+  it("暂停对象经共享解码器进入模型；旧 Gateway 不发对象时读成 null，不猜成 running", () => {
+    const withPause = decodeSessionPayload(pausedSession("paused", ["resume"]));
+    expect(withPause.ok).toBe(true);
+    if (!withPause.ok) return;
+    expect(withPause.session.pause).toEqual({
+      state: "paused",
+      reason: "",
+      requestedAt: "2026-12-06T00:00:00Z",
+      appliedAt: "2026-12-06T00:00:01Z",
+    });
+
+    const older = buildMockSession("healthy_run_07", Date.now());
+    delete older.pause;
+    const noPause = decodeSessionPayload(older);
+    expect(noPause.ok).toBe(true);
+    if (!noPause.ok) return;
+    expect(noPause.session.pause).toBeNull();
+  });
+
+  it("暂停对象字段越界即整读判红，不部分填充", () => {
+    const wire = pausedSession("paused", ["resume"]);
+    (wire.pause as Record<string, unknown>).state = "sleeping";
+    const decoded = decodeSessionPayload(wire);
+    expect(decoded.ok).toBe(false);
+    if (decoded.ok) return;
+    expect(decoded.issues.some((issue) => issue.includes("$.pause.state"))).toBe(true);
+  });
+
+  it("gateway 暂停 POST 打到 /session/pause，带 CSRF 与 {confirm:true}，202 经共享解码器还原", async () => {
+    const captured: {
+      readonly url: string;
+      readonly headers: Record<string, string>;
+      readonly body: Record<string, unknown>;
+    }[] = [];
+    const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        captured.push({
+          url: String(input),
+          headers: init.headers as Record<string, string>,
+          body: JSON.parse(String(init.body)) as Record<string, unknown>,
+        });
+        return jsonResponse({
+          schemaVersion: SESSION_SCHEMA_VERSION,
+          pause: { state: "pausing", reason: "", requestedAt: "2026-12-06T00:00:00Z", appliedAt: "" },
+        });
+      }
+      return jsonResponse(pausedSession("running", ["pause"]));
+    }) as typeof fetch;
+
+    await withFetch(impl, async () => {
+      const adapter = createGatewayAdapter({ baseUrl: BASE, timeoutMs: 1_000 });
+      const read = await adapter.session();
+      if (!read.ok) throw new Error("应先读会话以取得令牌");
+      const result = await adapter.pauseSession({ confirm: true });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.value.pause.state).toBe("pausing");
+    });
+
+    expect(captured).toHaveLength(1);
+    const request = captured[0];
+    if (request === undefined) throw new Error("应发出一次 POST");
+    expect(request.url).toBe(`${BASE}${SESSION_ENDPOINTS.pause}`);
+    expect(request.headers[CSRF_HEADER]).toBe("mock-csrf-token");
+    expect(request.body).toEqual({ confirm: true });
+  });
+
+  it("gateway 恢复 POST 打到 /session/resume，202 的 resuming 状态原样保留", async () => {
+    const urls: string[] = [];
+    const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        urls.push(String(input));
+        return jsonResponse({
+          schemaVersion: SESSION_SCHEMA_VERSION,
+          pause: { state: "resuming", reason: "", requestedAt: "2026-12-06T00:00:00Z", appliedAt: "2026-12-06T00:00:01Z" },
+        });
+      }
+      return jsonResponse(pausedSession("paused", ["resume"]));
+    }) as typeof fetch;
+
+    await withFetch(impl, async () => {
+      const adapter = createGatewayAdapter({ baseUrl: BASE, timeoutMs: 1_000 });
+      await adapter.session();
+      const result = await adapter.resumeSession({ confirm: true });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.value.pause.state).toBe("resuming");
+    });
+
+    expect(urls).toEqual([`${BASE}${SESSION_ENDPOINTS.resume}`]);
+  });
+
+  it("暂停被拒时保留服务器自己的错误名与原因", async () => {
+    const impl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return jsonResponse(
+          { schemaVersion: SESSION_SCHEMA_VERSION, error: "session_pause_unavailable", message: "NO_MANAGED_SESSION" },
+          409,
+        );
+      }
+      return jsonResponse(pausedSession("running", ["pause"]));
+    }) as typeof fetch;
+
+    await withFetch(impl, async () => {
+      const adapter = createGatewayAdapter({ baseUrl: BASE, timeoutMs: 1_000 });
+      await adapter.session();
+      const result = await adapter.pauseSession({ confirm: true });
+      expect(!result.ok && result.failure.kind).toBe("write_refused");
+      if (result.ok) return;
+      expect(result.failure.message).toContain("session_pause_unavailable");
+      expect(result.failure.message).toContain("NO_MANAGED_SESSION");
+    });
+  });
+
+  it("202 的响应体缺暂停对象时判契约不匹配，不当成已暂停", () => {
+    const decoded = decodePausePayload({ schemaVersion: SESSION_SCHEMA_VERSION });
+    expect(decoded.ok).toBe(false);
+  });
+
+  it("mock 的暂停与恢复如实拒绝：fixture 没有受管作业", async () => {
+    const adapter = createMockAdapter("healthy_run_07", 0);
+    await adapter.session();
+
+    const paused = await adapter.pauseSession({ confirm: true });
+    expect(!paused.ok && paused.failure.message).toContain("session_pause_unavailable");
+    expect(!paused.ok && paused.failure.message).toContain("NO_MANAGED_SESSION");
+
+    const resumed = await adapter.resumeSession({ confirm: true });
+    expect(!resumed.ok && resumed.failure.message).toContain("session_not_paused");
+  });
+
+  it("mock 的暂停写入同样先检查显式确认", async () => {
+    const adapter = createMockAdapter("healthy_run_07", 0);
+    await adapter.session();
+    const result = await adapter.pauseSession({ confirm: false } as unknown as { confirm: true });
+    expect(!result.ok && result.failure.message).toContain("pausing requires an explicit confirmation");
+    const unknown = await adapter.resumeSession({ confirm: true, force: true } as unknown as { confirm: true });
+    expect(!unknown.ok && unknown.failure.message).toContain("force");
   });
 });
 

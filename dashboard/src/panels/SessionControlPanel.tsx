@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import type { KinReadAdapter } from "../domain/adapter";
 import { KIN_STATE_LABELS } from "../domain/labels";
-import type { StopReport } from "../domain/model";
+import type { SessionPauseState, StopReport } from "../domain/model";
 import { useSessionController } from "../hooks/useSessionController";
 import { Panel } from "../components/Panel";
 import styles from "./sessionControl.module.css";
@@ -10,12 +10,23 @@ import styles from "./sessionControl.module.css";
 const STOP_NOTICE =
   "停止会先释放这个 Kin 持有的输入租约，再终止能证明属于本产品的客户端进程；无法确认归属的进程一律不接管。它不会删除配置、身份或已封证据，也不会自动重新连接。";
 
+const PAUSE_NOTICE =
+  "暂停只收回输入租约，角色仍留在世界里。暂停期间角色仍可能受伤或死亡，重生也要等恢复之后由 Kin 自己决定。";
+
 // Only the verbs Core reports as unavailable get a Chinese label; the reason stays the server's own
 // sentence, so a start/pause/resume the panel cannot offer is named, never silently dropped.
 const UNAVAILABLE_VERB_LABELS: Record<string, string> = {
   start: "启动",
   pause: "暂停",
   resume: "恢复",
+};
+
+const PAUSE_STATE_LABELS: Record<SessionPauseState, string> = {
+  running: "未暂停",
+  pausing: "正在暂停（等待步边界）",
+  paused: "已暂停",
+  resuming: "正在恢复（等待新读数）",
+  unavailable: "不可暂停",
 };
 
 function pids(list: readonly number[]): string {
@@ -30,13 +41,15 @@ function sessionIsStale(observedAt: string, staleAfterMs: number, nowMs: number)
 
 /**
  * The session-control surface the goal authorizes (capability 6: 暂停、恢复和停止). Everything above
- * the form reports the observed session and the verbs this Gateway actually carries out — `stop`
- * here, and the managed `start` whose own bounded form sits above this panel. pause/resume are
- * listed as named `unavailableControls` rather than rendered as buttons that a later POST would
- * refuse. The submit mirrors the server's own gates: it is reachable only when `stopAllowed` (a
- * session that is not idle) and the operator has confirmed. A `blocked` stop report — one that left
- * inputs unconfirmed or a process unresolved — stays spelled as blocked, never folded into a green
- * one.
+ * the form reports the observed session, the managed job's pause, and the verbs this Gateway
+ * actually carries out — `stop`, the managed `start` whose own bounded form sits above this panel,
+ * and `pause`/`resume` when the job reports them. A verb the job does not offer stays a named
+ * `unavailableControls` reason rather than a button a later POST would refuse, and a Gateway that
+ * sends no pause object at all says so instead of guessing a state. The pause section states what a
+ * pause does not stop: the body stays in the world and can still be hurt. The submit mirrors the
+ * server's own gates: it is reachable only when `stopAllowed` (a session that is not idle) and the
+ * operator has confirmed. A `blocked` stop report — one that left inputs unconfirmed or a process
+ * unresolved — stays spelled as blocked, never folded into a green one.
  */
 export function SessionControlPanel({
   adapter,
@@ -58,11 +71,13 @@ export function SessionControlPanel({
   };
 
   const outcome = controller.outcome;
+  const controlOutcome = controller.controlOutcome;
+  const pause = session?.pause ?? null;
 
   return (
     <Panel
       title="会话 · 控制"
-      note="查看会话状态并停止运行。停止前会先释放角色按键；无法确认释放时会显示原因。"
+      note="查看会话状态，暂停、恢复或停止运行。暂停只冻结 Kin 自己的动作；停止前会先释放角色按键，无法确认释放时会显示原因。"
       testId="panel-session-control"
     >
       {controller.isLoading && session === null ? (
@@ -99,6 +114,72 @@ export function SessionControlPanel({
               ? "读数已陈旧：停止以最新一次成功读取为准。"
               : `读数新鲜（观测于 ${session.observedAt}）。`}
           </p>
+
+          {pause === null ? (
+            <p className={styles.caption} data-testid="session-pause-unreported">
+              本 Gateway 没有报告暂停状态，因此这里不提供暂停与恢复按钮。
+            </p>
+          ) : (
+            <div className={styles.pauseBlock} data-testid="session-pause">
+              <p className={styles.caption}>
+                暂停状态：<span data-testid="session-pause-state">{PAUSE_STATE_LABELS[pause.state]}</span>
+              </p>
+              {pause.reason !== "" ? (
+                <p className={styles.caption} data-testid="session-pause-reason">
+                  原因：{pause.reason}
+                </p>
+              ) : null}
+              {pause.requestedAt !== "" || pause.appliedAt !== "" ? (
+                <p className={styles.caption} data-testid="session-pause-times">
+                  请求于 {pause.requestedAt === "" ? "未记录" : pause.requestedAt}；生效于{" "}
+                  {pause.appliedAt === "" ? "尚未生效" : pause.appliedAt}。
+                </p>
+              ) : null}
+              <p className={styles.caption} data-testid="session-pause-notice">
+                {PAUSE_NOTICE}
+              </p>
+              {pause.state === "unavailable" ? null : (
+                <div className={styles.pauseButtons}>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    data-testid="session-pause-submit"
+                    disabled={!session.availableControls.includes("pause") || controller.pausePending}
+                    onClick={() => {
+                      controller.clearControlOutcome();
+                      controller.pause();
+                    }}
+                  >
+                    {controller.pausePending ? "提交中…" : "请求暂停"}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    data-testid="session-resume-submit"
+                    disabled={!session.availableControls.includes("resume") || controller.resumePending}
+                    onClick={() => {
+                      controller.clearControlOutcome();
+                      controller.resume();
+                    }}
+                  >
+                    {controller.resumePending ? "提交中…" : "请求恢复"}
+                  </button>
+                </div>
+              )}
+              {controlOutcome?.ok && controlOutcome.result !== null ? (
+                <p role="status" data-testid="session-pause-accepted">
+                  {controlOutcome.result.pause.state === "resuming"
+                    ? "已请求恢复：等 Kin 读到新的世界读数后重新取得授权。"
+                    : "已请求暂停：等 Kin 走到下一步边界后生效。"}
+                </p>
+              ) : null}
+              {controlOutcome !== null && !controlOutcome.ok && controlOutcome.failure !== null ? (
+                <p className={styles.refusal} data-testid="session-pause-refusal">
+                  暂停或恢复被拒绝（{controlOutcome.failure.kind}）：{controlOutcome.failure.message}
+                </p>
+              ) : null}
+            </div>
+          )}
 
           {session.unavailableControls.length > 0 ? (
             <ul className={styles.unavailable} data-testid="session-unavailable">

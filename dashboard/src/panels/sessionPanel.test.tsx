@@ -140,3 +140,135 @@ describe("会话面板：停止只在会话非空闲且显式确认时可用", (
     }
   });
 });
+
+/** A gateway-shaped session payload with the managed job's pause object a test sets. */
+function gatewaySession(
+  pause: Record<string, unknown> | null,
+  controls: readonly string[],
+): Record<string, unknown> {
+  const wire: Record<string, unknown> = {
+    schemaVersion: "kin-dashboard-session/1.0.0",
+    state: "running",
+    stopAllowed: true,
+    availableControls: ["stop", "start", ...controls],
+    unavailableControls: {},
+    csrfToken: "mock-csrf-token",
+    observedAt: new Date().toISOString(),
+    staleAfterMs: 8_000,
+  };
+  if (pause !== null) wire.pause = pause;
+  return wire;
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("会话面板：暂停与恢复只按受管作业报出的状态出现", () => {
+  it("旧 Gateway 不发暂停对象：明说没有报告，不摆出按钮", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).includes("/dashboard/session")) return jsonResponse(gatewaySession(null, []));
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="session"
+        />,
+      );
+      expect(await screen.findByTestId("session-pause-unreported")).toHaveTextContent("没有报告暂停状态");
+      expect(screen.queryByTestId("session-pause-submit")).toBeNull();
+      expect(screen.queryByTestId("session-resume-submit")).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("运行中的受管作业：暂停可用，并说明角色仍可能受伤；提交后如实说等步边界", async () => {
+    const posts: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        posts.push(url);
+        return jsonResponse({
+          schemaVersion: "kin-dashboard-session/1.0.0",
+          pause: { state: "pausing", reason: "", requestedAt: new Date().toISOString(), appliedAt: "" },
+        });
+      }
+      if (url.includes("/dashboard/session")) {
+        return jsonResponse(gatewaySession({ state: "running", reason: "", requestedAt: "", appliedAt: "" }, ["pause"]));
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="session"
+        />,
+      );
+      await screen.findByTestId("session-pause-state");
+      expect(screen.getByTestId("session-pause-state")).toHaveTextContent("未暂停");
+      expect(screen.getByTestId("session-pause-notice")).toHaveTextContent("仍可能受伤或死亡");
+      expect(screen.getByTestId("session-pause-submit")).toBeEnabled();
+      expect(screen.getByTestId("session-resume-submit")).toBeDisabled();
+
+      await userEvent.click(screen.getByTestId("session-pause-submit"));
+
+      expect(await screen.findByTestId("session-pause-accepted")).toHaveTextContent("下一步边界");
+      expect(posts).toEqual(["http://127.0.0.1:8000/api/v1/dashboard/session/pause"]);
+      expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("已暂停的受管作业：恢复可用，提交后说等新的世界读数", async () => {
+    const posts: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        posts.push(url);
+        return jsonResponse({
+          schemaVersion: "kin-dashboard-session/1.0.0",
+          pause: { state: "resuming", reason: "", requestedAt: "2026-12-06T00:00:00Z", appliedAt: "2026-12-06T00:00:01Z" },
+        });
+      }
+      if (url.includes("/dashboard/session")) {
+        return jsonResponse(
+          gatewaySession(
+            { state: "paused", reason: "", requestedAt: "2026-12-06T00:00:00Z", appliedAt: "2026-12-06T00:00:01Z" },
+            ["resume"],
+          ),
+        );
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="session"
+        />,
+      );
+      await screen.findByTestId("session-pause-state");
+      expect(screen.getByTestId("session-pause-state")).toHaveTextContent("已暂停");
+      expect(screen.getByTestId("session-pause-submit")).toBeDisabled();
+      expect(screen.getByTestId("session-resume-submit")).toBeEnabled();
+
+      await userEvent.click(screen.getByTestId("session-resume-submit"));
+
+      expect(await screen.findByTestId("session-pause-accepted")).toHaveTextContent("新的世界读数");
+      expect(posts).toEqual(["http://127.0.0.1:8000/api/v1/dashboard/session/resume"]);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

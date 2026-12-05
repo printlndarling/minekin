@@ -26,9 +26,9 @@ from minekin_core.application.autonomous_play import (
     DEFAULT_STEP_BUDGET,
     GOAL_HELD_IN_HAND,
     NO_FRESH_OBSERVATION,
-    STEP_BUDGET_SPENT,
     PAUSE_DECISION_DISCARDED,
     PAUSE_NOT_RESUMABLE,
+    STEP_BUDGET_SPENT,
     AutonomousAsk,
     AutonomousRun,
     AutonomousStep,
@@ -1771,9 +1771,7 @@ class ScriptedPause:
         return RESUMED_AUTHORITY, ""
 
 
-RESUMED_AUTHORITY = ActionAuthority(
-    lease_id="lease-2", generation=1, deadline_monotonic_ns=10**15
-)
+RESUMED_AUTHORITY = ActionAuthority(lease_id="lease-2", generation=1, deadline_monotonic_ns=10**15)
 
 
 def test_a_pause_before_the_first_step_parks_and_resumes_on_the_new_reading() -> None:
@@ -1822,9 +1820,7 @@ def test_a_decision_answered_while_the_pause_arrived_is_discarded_not_executed()
 def test_a_client_that_exits_while_paused_ends_the_run_without_a_resume() -> None:
     exited = [0]
     stage = Stage(reading(tick=100, items=((0, LOG, 1),)))
-    skills = TapeSkills(
-        stage, {"craft_take_result": confirmed()}, client_exit=lambda: exited[0]
-    )
+    skills = TapeSkills(stage, {"craft_take_result": confirmed()}, client_exit=lambda: exited[0])
     pause = ScriptedPause(
         stage,
         resume_polls=10**9,

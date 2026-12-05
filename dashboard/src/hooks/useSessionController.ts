@@ -1,26 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { KinReadAdapter, ReadFailure, ReadResult } from "../domain/adapter";
-import type { SessionControlInfo, StopRequest, StopResult } from "../domain/model";
+import type { PauseRequest, PauseResult, ResumeRequest, SessionControlInfo, StopRequest, StopResult } from "../domain/model";
 import { POLL_INTERVAL_MS } from "./useKinReads";
 
 /**
- * The third authorized write on the Dashboard surface: a confirmed stop of the Kin's recorded
- * clients. `gateway/session_control.py` answers the read with the observed state plus the ONE verb
- * this process can perform safely today — stop, which releases held inputs before terminating a
- * client it can prove is its own. start/pause/resume come back as named `unavailableControls`, and
- * this hook never pretends otherwise: it can end a session, nothing here can begin or steer one.
+ * The authorized control writes on the Dashboard session surface: a confirmed stop of the Kin's
+ * recorded clients, and a confirmed pause or resume of the autonomous job this Gateway started.
+ * `gateway/session_control.py` answers the read with the observed state, the verbs the composed
+ * surface can carry out, and the managed job's pause object. A verb the job does not report stays
+ * a named `unavailableControls` reason, and this hook never pretends otherwise.
  *
- * The read is on the same 5 s cadence as the read-only panels. A stop is only submitted after the
+ * The read is on the same 5 s cadence as the read-only panels. A write is only submitted after the
  * session read handed out the CSRF token, and `stopAllowed` mirrors the exact predicate the server
  * enforces, so the button enables for the same reason Core would act rather than a poll that raced
- * a launch.
+ * a launch. A `202` from pause or resume means the job accepted the request, not that the boundary
+ * was reached; the polled read carries the state that actually applied.
  */
 
 /** The settled result of a stop attempt: either Core's report, or the refusal. */
 export interface StopOutcome {
   readonly ok: boolean;
   readonly result: StopResult | null;
+  readonly failure: ReadFailure | null;
+}
+
+/** The settled result of a pause or resume request: the job's state, or the refusal. */
+export interface PauseOutcome {
+  readonly ok: boolean;
+  readonly result: PauseResult | null;
   readonly failure: ReadFailure | null;
 }
 
@@ -60,8 +68,21 @@ export function useSessionRead(adapter: KinReadAdapter): SessionRead {
 export interface SessionController extends SessionRead {
   readonly pending: boolean;
   readonly outcome: StopOutcome | null;
+  readonly pausePending: boolean;
+  readonly resumePending: boolean;
+  readonly controlOutcome: PauseOutcome | null;
   submit(request: StopRequest): void;
   clearOutcome(): void;
+  pause(): void;
+  resume(): void;
+  clearControlOutcome(): void;
+}
+
+function controlOutcome(settled: ReadResult<PauseResult> | undefined): PauseOutcome | null {
+  if (settled === undefined) return null;
+  return settled.ok
+    ? { ok: true, result: settled.value, failure: null }
+    : { ok: false, result: null, failure: settled.failure };
 }
 
 export function useSessionController(adapter: KinReadAdapter): SessionController {
@@ -80,8 +101,25 @@ export function useSessionController(adapter: KinReadAdapter): SessionController
     },
   });
 
+  // A pause and a resume share one published outcome: they are two answers to one question, and a
+  // stale pause receipt left beside a fresh resume reply would read as two pending controls.
+  const pauseMutation = useMutation({
+    mutationFn: (request: PauseRequest) => adapter.pauseSession(request),
+    onSuccess: (result: ReadResult<PauseResult>) => {
+      if (result.ok) void queryClient.invalidateQueries({ queryKey: ["session", descriptor.id] });
+    },
+  });
+  const resumeMutation = useMutation({
+    mutationFn: (request: ResumeRequest) => adapter.resumeSession(request),
+    onSuccess: (result: ReadResult<PauseResult>) => {
+      if (result.ok) void queryClient.invalidateQueries({ queryKey: ["session", descriptor.id] });
+    },
+  });
+
   return useMemo<SessionController>(() => {
     const settled = mutation.data;
+    const pauseSettled = pauseMutation.data;
+    const resumeSettled = resumeMutation.data;
     return {
       ...read,
       pending: mutation.isPending,
@@ -91,10 +129,41 @@ export function useSessionController(adapter: KinReadAdapter): SessionController
           : settled.ok
             ? { ok: true, result: settled.value, failure: null }
             : { ok: false, result: null, failure: settled.failure },
+      pausePending: pauseMutation.isPending,
+      resumePending: resumeMutation.isPending,
+      controlOutcome: controlOutcome(resumeSettled ?? pauseSettled),
       submit: (request: StopRequest) => mutation.mutate(request),
       clearOutcome: () => mutation.reset(),
+      pause: () => {
+        resumeMutation.reset();
+        pauseMutation.mutate({ confirm: true });
+      },
+      resume: () => {
+        pauseMutation.reset();
+        resumeMutation.mutate({ confirm: true });
+      },
+      clearControlOutcome: () => {
+        pauseMutation.reset();
+        resumeMutation.reset();
+      },
     };
     // `mutation.mutate`/`reset` are stable references TanStack keeps across renders; naming the
     // fields actually read keeps the memo honest without re-binding on every poll.
-  }, [read, mutation.data, mutation.isPending, mutation.mutate, mutation.reset, descriptor.id, queryClient]);
+  }, [
+    read,
+    mutation.data,
+    mutation.isPending,
+    mutation.mutate,
+    mutation.reset,
+    pauseMutation.data,
+    pauseMutation.isPending,
+    pauseMutation.mutate,
+    pauseMutation.reset,
+    resumeMutation.data,
+    resumeMutation.isPending,
+    resumeMutation.mutate,
+    resumeMutation.reset,
+    descriptor.id,
+    queryClient,
+  ]);
 }
