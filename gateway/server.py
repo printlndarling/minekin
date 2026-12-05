@@ -63,14 +63,18 @@ from gateway.recipe_read import RECIPE_PATH, recipe_read
 from gateway.session_control import (
     MAX_STOP_BODY_BYTES,
     SESSION_PATH,
+    SESSION_PAUSE_PATH,
+    SESSION_RESUME_PATH,
     SESSION_STOP_PATH,
+    pause_from_request,
+    resume_from_request,
     session_read,
     stop_from_request,
 )
 from gateway.session_control import (
     SCHEMA as SESSION_SCHEMA,
 )
-from gateway.session_jobs import JOB_PATH, START_PATH, SessionJobs
+from gateway.session_jobs import ACTIVE, JOB_PATH, START_PATH, SessionJobs
 from gateway.session_jobs import SCHEMA as JOB_SCHEMA
 from minekin_core.adapters.system.clock import SystemClock
 from minekin_core.application.ports.clock import Clock
@@ -85,11 +89,11 @@ TIMELINE_PARAMETER = "limit"
 #: The whole authorized surface, methods and all: the three frozen reads, the identity
 #: read the rename form reviews, the config read the settings form reviews, the goal read the
 #: task panel reviews, the session read, the recipe-coverage read the boundary panel reviews,
-#: the memory read the memory panel shows, and the explicit rename, config save, model test and
-#: stop requests. `--routes` prints this so the verb scan sees a POST only where one is
-#: sanctioned. The goal, recipe and memory paths are reads only — setting a goal stays the
-#: config write's job, the recipe catalog is product data no operator edits, and memory is
-#: written by the judging sites in Core, never from this surface.
+#: the memory read the memory panel shows, and the explicit rename, config save, model test,
+#: stop, pause and resume requests. `--routes` prints this so the verb scan sees a POST
+#: only where one is sanctioned. The goal, recipe and memory paths are reads only — setting
+#: a goal stays the config write's job, the recipe catalog is product data no operator
+#: edits, and memory is written by the judging sites in Core, never from this surface.
 ROUTE_TABLE: tuple[tuple[str, str], ...] = (
     *(("GET", path) for path in ROUTES),
     ("GET", IDENTITY_PATH),
@@ -103,6 +107,8 @@ ROUTE_TABLE: tuple[tuple[str, str], ...] = (
     ("GET", GOAL_PATH),
     ("GET", SESSION_PATH),
     ("POST", SESSION_STOP_PATH),
+    ("POST", SESSION_PAUSE_PATH),
+    ("POST", SESSION_RESUME_PATH),
     ("GET", JOB_PATH),
     ("POST", START_PATH),
     ("GET", RECIPE_PATH),
@@ -222,8 +228,31 @@ class ReadService:
         job = self.jobs.read().get("job")
         result["availableControls"].append("start")
         result["unavailableControls"].pop("start", None)
-        if job is not None and job.get("phase") in {"preparing", "supervising", "stopping"}:
+        if job is not None and job.get("phase") in ACTIVE:
             result["stopAllowed"] = True
+        # The pause object is composed from the managed job rather than from the session
+        # state: a pause is a control fact, and the frozen state machine has no PAUSED.
+        pause = self.jobs.pause_document()
+        result["pause"] = pause
+        state = pause["state"]
+        if state == "running":
+            result["availableControls"].append("pause")
+            result["unavailableControls"].pop("pause", None)
+            result["unavailableControls"]["resume"] = "this session is not paused"
+        elif state == "pausing":
+            result["unavailableControls"]["pause"] = "a pause request is already being applied"
+            result["unavailableControls"]["resume"] = "the pause has not taken effect yet"
+        elif state == "paused":
+            result["availableControls"].append("resume")
+            result["unavailableControls"].pop("resume", None)
+            result["unavailableControls"]["pause"] = "this session is already paused"
+        elif state == "resuming":
+            result["unavailableControls"]["pause"] = "the session is resuming"
+            result["unavailableControls"]["resume"] = "a resume request is already being applied"
+        else:
+            reason = str(pause["reason"] or "a pause is not available for this session")
+            result["unavailableControls"]["pause"] = reason
+            result["unavailableControls"]["resume"] = reason
         return result
 
     def start(self, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -267,6 +296,15 @@ class ReadService:
                     "jobCancelRequested": True,
                 }
             return stop_from_request(self._root, kin_selector=self._kin_selector, body=body)
+
+    def pause(self, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+        # Serialised with start and stop: a pause and a stop must not race the same job.
+        with self._control_lock:
+            return pause_from_request(self.jobs, body)
+
+    def resume(self, body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+        with self._control_lock:
+            return resume_from_request(self.jobs, body)
 
 
 class ReadRequestHandler(BaseHTTPRequestHandler):
@@ -366,6 +404,12 @@ class ReadRequestHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == SESSION_STOP_PATH:
             self._handle_write(MAX_STOP_BODY_BYTES, SESSION_SCHEMA, self.service.stop)
+            return
+        if parsed.path == SESSION_PAUSE_PATH:
+            self._handle_write(MAX_STOP_BODY_BYTES, SESSION_SCHEMA, self.service.pause)
+            return
+        if parsed.path == SESSION_RESUME_PATH:
+            self._handle_write(MAX_STOP_BODY_BYTES, SESSION_SCHEMA, self.service.resume)
             return
         if parsed.path == START_PATH:
             self._handle_write(1024, JOB_SCHEMA, self.service.start)

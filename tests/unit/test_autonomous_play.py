@@ -27,9 +27,12 @@ from minekin_core.application.autonomous_play import (
     GOAL_HELD_IN_HAND,
     NO_FRESH_OBSERVATION,
     STEP_BUDGET_SPENT,
+    PAUSE_DECISION_DISCARDED,
+    PAUSE_NOT_RESUMABLE,
     AutonomousAsk,
     AutonomousRun,
     AutonomousStep,
+    PauseControl,
     run_autonomous_loop,
 )
 from minekin_core.application.player_mind import (
@@ -182,11 +185,13 @@ class TapeSkills(WorldSkills):
         stage: Stage,
         outcomes: dict[str, SkillOutcome],
         breaks: frozenset[str] = frozenset(),
+        client_exit: Callable[[], int | None] | None = None,
     ) -> None:
         super().__init__(
             sender=_NullSender(),
             observations=WorldObservationStore(),
             capabilities=ALL_CAPABILITIES,
+            client_exit=client_exit or (lambda: None),
         )
         self.stage = stage
         self.outcomes = outcomes
@@ -377,6 +382,8 @@ def run(
     mind: PlayerMind,
     *,
     step_budget: int = DEFAULT_STEP_BUDGET,
+    pause: PauseControl | None = None,
+    timeout_ns: int = DEFAULT_STEP_TIMEOUT_NS,
 ) -> AutonomousRun:
     """One turn of the loop, asked for the authority only after the mind has chosen."""
 
@@ -387,6 +394,8 @@ def run(
             observations=stage,
             authority=AUTHORITY,
             step_budget=step_budget,
+            timeout_ns=timeout_ns,
+            pause=pause,
         )
     )
 
@@ -1692,3 +1701,183 @@ def test_each_step_carries_where_its_verdict_reading_put_the_body() -> None:
     )
     skills = TapeSkills(unplaced, {"craft_take_result": confirmed()})
     assert run(unplaced, skills, off_mind(), step_budget=1).steps[0].place is None
+
+
+# ----------------------------------------------------------- the operator's pause
+
+
+class ScriptedPause:
+    """A pause request whose arrival and lifting the test scripts.
+
+    Reading `requested` is how the loop asks the operator's question, so the script
+    counts those reads: `request_after=1` means the first boundary — before the model
+    is asked — sees no request, and the second one, right after the answer, does. That
+    is the decision the operator's pause interrupted.
+
+    `apply_pause` advances the tape by one reading by default: the world keeps running
+    during a pause, which is what the resumed decision has to be taken on.
+    """
+
+    def __init__(
+        self,
+        stage: Stage,
+        *,
+        request_after: int = 0,
+        resume_polls: int = 1,
+        refusal: str = "",
+        advance_on_pause: bool = True,
+        on_pause: Callable[[], None] | None = None,
+    ) -> None:
+        self.stage = stage
+        self.request_after = request_after
+        self.resume_polls = resume_polls
+        self.refusal = refusal
+        self.advance_on_pause = advance_on_pause
+        self.on_pause = on_pause
+        self.reads = 0
+        self.polls = 0
+        self.state = "idle"
+        self.applied: list[tuple[str, int, str]] = []
+        self.resumed_with: list[WorldObservationValue | None] = []
+
+    @property
+    def requested(self) -> bool:
+        self.reads += 1
+        if self.state == "idle" and self.reads > self.request_after:
+            self.state = "requested"
+        if self.state == "paused":
+            self.polls += 1
+            if self.polls > self.resume_polls:
+                self.state = "resuming"
+        return self.state in {"requested", "paused"}
+
+    async def apply_pause(
+        self, *, boundary: str, steps_completed: int, discarded_skill: str
+    ) -> None:
+        self.applied.append((boundary, steps_completed, discarded_skill))
+        if self.advance_on_pause:
+            self.stage.advance()
+        if self.on_pause is not None:
+            self.on_pause()
+        self.state = "paused"
+
+    async def apply_resume(
+        self, reading: WorldObservationValue | None
+    ) -> tuple[ActionAuthority | None, str]:
+        self.resumed_with.append(reading)
+        if self.refusal:
+            return None, self.refusal
+        self.state = "running"
+        return RESUMED_AUTHORITY, ""
+
+
+RESUMED_AUTHORITY = ActionAuthority(
+    lease_id="lease-2", generation=1, deadline_monotonic_ns=10**15
+)
+
+
+def test_a_pause_before_the_first_step_parks_and_resumes_on_the_new_reading() -> None:
+    # The operator asked before anything ran. The turn parks at the boundary, the
+    # world advances during the pause, and the model's first decision is taken on
+    # the reading that arrived while the Kin stood still, not the one from before.
+    stage = Stage(
+        reading(tick=100, items=((0, LOG, 1),)),
+        reading(tick=140, items=((0, LOG, 1),)),
+        reading(tick=180, items=((0, PLANKS, 4),)),
+    )
+    skills = TapeSkills(stage, {"craft_take_result": confirmed()})
+    pause = ScriptedPause(stage, request_after=0, resume_polls=1)
+
+    result = run(stage, skills, off_mind(), step_budget=1, pause=pause)
+
+    assert pause.applied == [("BETWEEN_STEPS", 0, "")]
+    assert [item.game_tick for item in pause.resumed_with if item] == [140]
+    # A pause is not a step: the one step of a one-step budget still happened.
+    assert len(result.steps) == 1
+    assert [name for name, _ in skills.ran] == ["craft_take_result"]
+    assert result.stop_reason == STEP_BUDGET_SPENT
+
+
+def test_a_decision_answered_while_the_pause_arrived_is_discarded_not_executed() -> None:
+    # The request lands after the model has already answered. That answer is thrown
+    # away: the next decision is asked on the resumed reading, the discarded skill is
+    # named in the pause row, and the step budget is not charged for an action nobody
+    # took.
+    stage = Stage(
+        reading(tick=100, items=((0, LOG, 1),)),
+        reading(tick=140, items=((0, LOG, 1),)),
+        reading(tick=180, items=((0, PLANKS, 4),)),
+    )
+    skills = TapeSkills(stage, {"craft_take_result": confirmed()})
+    pause = ScriptedPause(stage, request_after=1, resume_polls=1)
+
+    result = run(stage, skills, off_mind(), step_budget=1, pause=pause)
+
+    assert pause.applied == [(PAUSE_DECISION_DISCARDED, 0, "craft_take_result")]
+    assert [item.game_tick for item in pause.resumed_with if item] == [140]
+    assert len(result.steps) == 1
+    assert [name for name, _ in skills.ran] == ["craft_take_result"]
+
+
+def test_a_client_that_exits_while_paused_ends_the_run_without_a_resume() -> None:
+    exited = [0]
+    stage = Stage(reading(tick=100, items=((0, LOG, 1),)))
+    skills = TapeSkills(
+        stage, {"craft_take_result": confirmed()}, client_exit=lambda: exited[0]
+    )
+    pause = ScriptedPause(
+        stage,
+        resume_polls=10**9,
+        advance_on_pause=False,
+        on_pause=lambda: exited.__setitem__(0, 7),
+    )
+
+    result = run(stage, skills, off_mind(), step_budget=3, pause=pause)
+
+    assert result.stop_reason == CLIENT_EXITED
+    assert result.stop_detail == "7"
+    assert pause.resumed_with == []
+    assert pause.applied == [("BETWEEN_STEPS", 0, "")]
+
+
+def test_readings_that_stop_while_paused_end_the_run_instead_of_parking_forever() -> None:
+    # The runtime lets an answer finish before it winds down, so a pause that never
+    # noticed a world gone quiet would hold the wind-down open. One step's window
+    # without a newer reading is the same named stop an unpaused run uses.
+    stage = Stage(reading(tick=100, items=((0, LOG, 1),)))
+    skills = TapeSkills(stage, {"craft_take_result": confirmed()})
+    pause = ScriptedPause(
+        stage,
+        resume_polls=10**9,
+        advance_on_pause=False,
+    )
+
+    result = run(
+        stage,
+        skills,
+        off_mind(),
+        step_budget=3,
+        pause=pause,
+        timeout_ns=1_000_000_000,
+    )
+
+    assert result.stop_reason == NO_FRESH_OBSERVATION
+    assert result.stop_detail == "WHILE_PAUSED"
+    assert result.steps == ()
+    assert skills.ran == []
+
+
+def test_a_resume_that_cannot_restore_the_authorisation_ends_with_its_reason() -> None:
+    stage = Stage(
+        reading(tick=100, items=((0, LOG, 1),)),
+        reading(tick=140, items=((0, LOG, 1),)),
+    )
+    skills = TapeSkills(stage, {"craft_take_result": confirmed()})
+    pause = ScriptedPause(stage, request_after=0, resume_polls=0, refusal="LEASE_EXPIRED")
+
+    result = run(stage, skills, off_mind(), step_budget=3, pause=pause)
+
+    assert result.stop_reason == PAUSE_NOT_RESUMABLE
+    assert result.stop_detail == "LEASE_EXPIRED"
+    assert result.steps == ()
+    assert skills.ran == []

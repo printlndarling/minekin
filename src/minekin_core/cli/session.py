@@ -11,10 +11,11 @@ on its own, so what is left here is the order and the refusal rules.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -119,6 +120,8 @@ from minekin_core.adapters.sqlite.session_log import (
     RESOURCE_PACK_POLICY_APPLIED,
     SESSION_IDENTITY_COMPARED,
     SESSION_INTERRUPTED,
+    SESSION_PAUSED,
+    SESSION_RESUMED,
     SESSION_STATE_TRANSITIONED,
     SKILL_STEP_RECORDED,
     SessionEventLog,
@@ -128,9 +131,13 @@ from minekin_core.adapters.system.clock import SystemClock
 from minekin_core.application.action_outcomes import ActionOutcomeRegistry
 from minekin_core.application.autonomous_play import (
     MAX_STEP_BUDGET,
+    PAUSE_STATE_PAUSED,
+    PAUSE_STATE_RUNNING,
+    ActionPauseControl,
     AutonomousAsk,
     AutonomousRun,
     AutonomousStep,
+    PauseControl,
     run_autonomous_loop,
 )
 from minekin_core.application.physiology import PhysiologySampler
@@ -169,7 +176,7 @@ from minekin_core.domain.decision_policy import decision_policy_from_environment
 from minekin_core.domain.errors import ErrorCategory, MinekinError, Retryability
 from minekin_core.domain.events import EventSource, TrustClass
 from minekin_core.domain.goal_spec import milestone_from_environment
-from minekin_core.domain.ids import ClientInstanceId, KinId, OpaqueId, RunId
+from minekin_core.domain.ids import ClientInstanceId, Generation, KinId, OpaqueId, RunId
 from minekin_core.domain.input_control import (
     InputArbiter,
     InputLease,
@@ -918,6 +925,14 @@ class InputPlan:
     lease: InputLease | None = None
     watchdog: LeaseWatchdog = field(default_factory=LeaseWatchdog)
     playable: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Set while a lease is in force and cleared when a pause takes it back. The release
+    #: watcher sleeps on the current deadline; this event is what tells it whether that
+    #: deadline still names a lease, or whether the run is parked waiting for a resume.
+    lease_armed: asyncio.Event = field(default_factory=asyncio.Event)
+    #: Set whenever the lease is withdrawn or replaced, so a watcher asleep until the old
+    #: deadline wakes and re-reads the one that is actually in force. Without it a resume
+    #: that outlasts the old deadline would leave the new lease unwatched.
+    lease_changed: asyncio.Event = field(default_factory=asyncio.Event)
     deadline_monotonic_ns: int = 0
     action_id: str = ""
     #: The outbox item that carries this lease as an effect (§8). Open while the
@@ -1023,6 +1038,163 @@ class InputPlan:
                 )
             )
         return outstanding
+
+
+class _LeasePause:
+    """One run's pause, as the autonomous loop asks for it.
+
+    The loop knows when a step has ended; this knows what letting go and taking the
+    input back means. Split that way, neither side can do the other's job: the loop
+    cannot grant itself a lease, and this cannot decide that a step is over.
+
+    The authorisation is withdrawn, not shortened. The time left on it is remembered
+    here and handed back as a new lease on the same generation, with a new id and a
+    deadline of its own — pausing for an hour costs an hour of the operator's
+    patience and none of the authorisation it was given.
+    """
+
+    def __init__(
+        self,
+        *,
+        plan: InputPlan,
+        action: ActionPauseControl,
+        client_instance_id: str,
+        generation: Generation,
+        ledger: SessionEventLog,
+        record: Callable[..., Awaitable[None]],
+        release: Callable[[InputArbiter, ReleaseReason], Awaitable[ReleaseOutcome]],
+    ) -> None:
+        self._plan = plan
+        self._action = action
+        self._client_instance_id = client_instance_id
+        self._generation = generation
+        self._ledger = ledger
+        self._record = record
+        self._release = release
+        self._remaining_ns = 0
+
+    @property
+    def requested(self) -> bool:
+        return self._action.requested
+
+    async def apply_pause(
+        self, *, boundary: str, steps_completed: int, discarded_skill: str
+    ) -> None:
+        """Withdraw the lease and tell the Bridge, then record where the pause landed."""
+
+        plan = self._plan
+        arbiter = plan.arbiter
+        if arbiter is None:
+            raise RuntimeError("a pause cannot be applied before an arbiter exists")
+        self._remaining_ns = max(0, plan.deadline_monotonic_ns - monotonic_ns())
+        released = "" if plan.lease is None else plan.lease.lease_id
+        plan.watchdog.disarm()
+        plan.lease_armed.clear()
+        plan.lease_changed.set()
+        await self._release(arbiter, ReleaseReason.EXPLICIT)
+        plan.lease = None
+        remaining_ms = self._remaining_ns // 1_000_000
+        await self._record(
+            SESSION_PAUSED,
+            {
+                "boundary": boundary,
+                "steps_completed": steps_completed,
+                "discarded_skill": discarded_skill,
+                "released_lease_id": released,
+                "remaining_authorization_ms": remaining_ms,
+            },
+            source=EventSource.CORE,
+            trust_class=TrustClass.CORE,
+        )
+        self._action.acknowledge(state=PAUSE_STATE_PAUSED, remaining_authorization_ms=remaining_ms)
+
+    async def apply_resume(
+        self, reading: WorldObservationValue | None
+    ) -> tuple[ActionAuthority | None, str]:
+        """Grant the remaining authorisation back, or say why it cannot be granted."""
+
+        plan = self._plan
+        arbiter = plan.arbiter
+        if arbiter is None:
+            return None, "SESSION_NOT_RUNNING"
+        if self._remaining_ns <= 0:
+            return None, InputRefusal.LEASE_EXPIRED.value
+        if arbiter.generation != self._generation:
+            return None, "WORLD_GENERATION_CHANGED"
+        if reading is None:
+            return None, "OBSERVATION_LOST"
+        if int(reading.generation) != int(self._generation):
+            return None, "WORLD_GENERATION_CHANGED"
+        issued = monotonic_ns()
+        deadline = issued + self._remaining_ns
+        lease = InputLease(
+            lease_id=OpaqueId.new().value,
+            generation=arbiter.generation,
+            client_instance_id=self._client_instance_id,
+            issued_monotonic_ns=issued,
+            deadline_monotonic_ns=deadline,
+            priority=InputPriority.NORMAL,
+            capabilities=plan.capabilities,
+        )
+        granted = arbiter.grant(lease)
+        if not granted.accepted:
+            return None, ",".join(item.value for item in granted.refusals)
+        plan.action_id = OpaqueId.new().value
+        # §8's shape again: the new lease's intent opens before the decision that
+        # relies on it, and closes only when the release says the keys may be up.
+        plan.lease_effect_id = await self._ledger.open_effect(
+            effect_type=INPUT_LEASE, idempotency_key=lease.lease_id
+        )
+        for capability in sorted(plan.capabilities):
+            authorised = arbiter.decide(
+                InputRequest(
+                    lease_id=lease.lease_id,
+                    generation=lease.generation,
+                    capability=capability,
+                    deadline_monotonic_ns=deadline,
+                ),
+                now=MonotonicInstant(issued),
+            )
+            if not authorised.accepted:
+                if plan.lease_effect_id:
+                    await self._ledger.settle_effect(plan.lease_effect_id)
+                    plan.lease_effect_id = ""
+                return None, ",".join(item.value for item in authorised.refusals)
+            await self._record(
+                INPUT_LEASE_GRANTED,
+                {
+                    "capability": capability,
+                    "lease_id": lease.lease_id,
+                    "action_id": plan.action_id,
+                    "deadline_monotonic_ns": deadline,
+                    "priority": InputPriority.NORMAL.name,
+                },
+                source=EventSource.CORE,
+                trust_class=TrustClass.CORE,
+            )
+        plan.lease = lease
+        plan.deadline_monotonic_ns = deadline
+        plan.watchdog.arm(lease)
+        plan.lease_armed.set()
+        plan.lease_changed.set()
+        await self._record(
+            SESSION_RESUMED,
+            {"lease_id": lease.lease_id, "deadline_monotonic_ns": deadline},
+            source=EventSource.CORE,
+            trust_class=TrustClass.CORE,
+        )
+        self._action.acknowledge(
+            state=PAUSE_STATE_RUNNING,
+            remaining_authorization_ms=self._remaining_ns // 1_000_000,
+        )
+        return (
+            ActionAuthority(
+                lease_id=lease.lease_id,
+                generation=int(lease.generation),
+                deadline_monotonic_ns=deadline,
+            ),
+            "",
+        )
 
 
 def launched_minecraft_version(profile: Path) -> str:
@@ -1530,6 +1702,7 @@ async def start_and_supervise(
     skill_plan: SkillPlan | None = None,
     skill_step_seconds: float = DEFAULT_SKILL_STEP_TIMEOUT_S,
     autonomous: AutonomousAsk | None = None,
+    action_pause: ActionPauseControl | None = None,
     before_client_launch: Callable[[], None] | None = None,
     model_environment: Mapping[str, str] | None = None,
     action_outcomes: ActionOutcomeRegistry | None = None,
@@ -1991,6 +2164,7 @@ async def start_and_supervise(
         # before that would lapse an authorisation the client never received.
         plan.deadline_monotonic_ns = deadline
         plan.watchdog.arm(lease)
+        plan.lease_armed.set()
         plan.playable.set()
 
     async def on_playable() -> None:
@@ -2054,14 +2228,30 @@ async def start_and_supervise(
         lease was granted for and the runtime has no inputs for it. Waiting for
         playable first matters: the deadline is measured from the grant, and the
         grant happens whenever the snapshot happens to be admitted.
+
+        One sleep is not enough once a pause can take the lease back and a resume
+        can grant another. The watcher sleeps until the deadline it read or until
+        the lease changes, and it concludes only when the lease the watchdog still
+        holds is the one whose deadline it just reached. A watcher that concluded
+        while the run was parked could never notice the resumed lease running out.
         """
 
         if plan is None:
             return
         await plan.playable.wait()
-        remaining = plan.deadline_monotonic_ns - monotonic_ns()
-        if remaining > 0:
-            await asyncio.sleep(remaining / 1_000_000_000)
+        while True:
+            await plan.lease_armed.wait()
+            deadline = plan.deadline_monotonic_ns
+            plan.lease_changed.clear()
+            remaining = deadline - monotonic_ns()
+            if remaining > 0:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(plan.lease_changed.wait(), remaining / 1_000_000_000)
+            watched = plan.watchdog.current
+            if watched is not None and watched.deadline_monotonic_ns == deadline:
+                return
+            # Withdrawn by a pause or replaced by a resume while this slept: that
+            # deadline no longer names the lease in force, so watch the next arm.
 
     async def on_input_release() -> None:
         """The term is over: stop being allowed to drive the client.
@@ -2323,6 +2513,20 @@ async def start_and_supervise(
                 }
             )
 
+        # The pause is part of the same authorisation the loop acts under, so it is
+        # built only for an autonomous ask whose caller offered the control. A
+        # scripted plan and a hold have no boundary a mind could be parked between.
+        pause_for_run: PauseControl | None = None
+        if isinstance(ask, AutonomousAsk) and action_pause is not None:
+            pause_for_run = _LeasePause(
+                plan=plan,
+                action=action_pause,
+                client_instance_id=bridge_session.client_instance_id,
+                generation=plan.arbiter.generation,
+                ledger=prepared.ledger,
+                record=record,
+                release=release_inputs,
+            )
         try:
             if isinstance(ask, AutonomousAsk):
                 # The mind writes the steps and the readings conclude from them, so
@@ -2337,6 +2541,7 @@ async def start_and_supervise(
                     step_budget=ask.step_budget,
                     timeout_ns=timeout_ns,
                     on_step=on_autonomous_step,
+                    pause=pause_for_run,
                 )
                 halted = autonomous_outcome[0]
                 # The name the mind stopped on is a fact per run, not per step, and it is the

@@ -8,13 +8,18 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from gateway import server_config
 from gateway.identity import refusal
-from minekin_core.application.autonomous_play import MAX_STEP_BUDGET, AutonomousAsk
+from minekin_core.adapters.system.clock import SystemClock
+from minekin_core.application.autonomous_play import (
+    MAX_STEP_BUDGET,
+    PAUSE_STATE_PAUSED,
+    AutonomousAsk,
+)
 from minekin_core.application.player_mind import SKILL_OFFER
 from minekin_core.cli.auto_session import prepare_auto_bundle_start
 from minekin_core.cli.init import run_root
@@ -33,13 +38,70 @@ from minekin_core.domain.operator_config import apply_operator_config, load_oper
 START_PATH = "/api/v1/dashboard/session/start"
 JOB_PATH = "/api/v1/dashboard/session/job"
 SCHEMA = "kin-dashboard-session-job/1.0.0"
-ACTIVE = {"preparing", "supervising", "stopping"}
+#: `paused` is active, not an ending: the supervisor is alive, the duration clock still
+#: runs and a stop request still reaches the session through the same file.
+ACTIVE = {"preparing", "supervising", "stopping", "paused"}
 
 
 class StartCancelled(Exception):
     def __init__(self, reason: str = "START_CANCELLED") -> None:
         self.reason = reason
         super().__init__(reason)
+
+
+class _JobPause:
+    """One managed job's pause, shared by the HTTP thread that asks and the worker that obeys.
+
+    The request is an event rather than a job-file write: the worker is the only writer of
+    the record, and a pause that had not taken effect yet must not read as one that had.
+    The two timestamps are the answer to "asked when, applied when"; the applied one is
+    written by the worker at the boundary the turn actually reached.
+    """
+
+    def __init__(self, publish: Callable[[str, int], None]) -> None:
+        self._publish = publish
+        self._clock = SystemClock()
+        self._requested = threading.Event()
+        self._requested_at = ""
+        self._applied_at = ""
+        self._done = False
+
+    @property
+    def requested(self) -> bool:
+        return self._requested.is_set() and not self._done
+
+    @property
+    def requested_at(self) -> str:
+        return self._requested_at
+
+    @property
+    def applied_at(self) -> str:
+        return self._applied_at
+
+    def request(self) -> bool:
+        if self._done:
+            return False
+        if not self._requested.is_set():
+            self._requested_at = self._clock.utc_now().isoformat()
+        self._requested.set()
+        return True
+
+    def resume(self) -> bool:
+        if self._done:
+            return False
+        self._requested.clear()
+        return True
+
+    def acknowledge(self, *, state: str, remaining_authorization_ms: int, reason: str = "") -> None:
+        if self._done:
+            return
+        if state == PAUSE_STATE_PAUSED:
+            self._applied_at = self._clock.utc_now().isoformat()
+        self._publish(state, remaining_authorization_ms)
+
+    def finished(self, *, reason: str = "") -> None:
+        self._done = True
+        self._requested.clear()
 
 
 def _lock(path: Path) -> BinaryIO | None:
@@ -64,6 +126,14 @@ def _lock(path: Path) -> BinaryIO | None:
     return handle
 
 
+def _pause_unavailable(reason: str) -> dict[str, Any]:
+    return {"state": "unavailable", "reason": reason, "requestedAt": "", "appliedAt": ""}
+
+
+def _pause_state(state: str, requested_at: str, applied_at: str) -> dict[str, Any]:
+    return {"state": state, "reason": "", "requestedAt": requested_at, "appliedAt": applied_at}
+
+
 class SessionJobs:
     def __init__(self, root: Path, kin_selector: str | None) -> None:
         self.root = root
@@ -71,6 +141,7 @@ class SessionJobs:
         self._guard = threading.Lock()
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
+        self._pause: _JobPause | None = None
 
     def _directory(self) -> Path:
         return run_root(self.root, select_kin(self.root, self.kin_selector)) / "dashboard-jobs"
@@ -231,11 +302,16 @@ class SessionJobs:
                 "inputReleaseFailed": None,
             }
             self._cancel.clear()
+            self._pause = _JobPause(
+                publish=lambda state, remaining_ms: self._pause_published(
+                    directory, job, state, remaining_ms
+                )
+            )
             try:
                 self._publish(directory, job)
                 self._thread = threading.Thread(
                     target=self._run,
-                    args=(directory, lease, job, profile, java, env, dict(body)),
+                    args=(directory, lease, job, profile, java, env, dict(body), self._pause),
                     name=f"minekin-session-{job_id}",
                     daemon=False,
                 )
@@ -244,6 +320,15 @@ class SessionJobs:
                 lease.close()
                 raise
             return 202, {"schemaVersion": SCHEMA, "jobId": job_id, "phase": "preparing"}
+
+    def _pause_published(
+        self, directory: Path, job: dict[str, Any], state: str, remaining_ms: int
+    ) -> None:
+        """The worker reached a boundary: publish the phase the pause actually reached."""
+
+        job["phase"] = "paused" if state == PAUSE_STATE_PAUSED else "supervising"
+        job["pauseRemainingAuthorizationMs"] = remaining_ms
+        self._publish(directory, job)
 
     @staticmethod
     def _publish(directory: Path, job: dict[str, Any]) -> None:
@@ -278,6 +363,59 @@ class SessionJobs:
         self._cancel.set()
         return True
 
+    def pause_document(self) -> dict[str, Any]:
+        """What the session read says about pausing this job, in the states a pause has.
+
+        `pausing` and `resuming` are the waits: the operator has asked and the turn has
+        not reached a boundary yet, so the panel can show a wait rather than a result.
+        `unavailable` always carries the reason, because a verb this process cannot carry
+        out must not be rendered as one it merely has not gotten to.
+        """
+
+        record = self.read().get("job")
+        control = self._pause
+        if record is None:
+            return _pause_unavailable("NO_MANAGED_SESSION")
+        steps = record.get("autonomousSteps", 0)
+        if not isinstance(steps, int) or isinstance(steps, bool) or steps <= 0:
+            return _pause_unavailable("NO_AUTONOMOUS_STEPS")
+        phase = record.get("phase")
+        if phase == "interrupted":
+            return _pause_unavailable(str(record.get("reason") or "SUPERVISOR_NOT_RUNNING"))
+        if phase not in ACTIVE:
+            return _pause_unavailable("SESSION_NOT_ACTIVE")
+        if control is None:
+            # The owner lock is held by a Gateway that is not this one.
+            return _pause_unavailable("NO_PAUSE_CHANNEL")
+        if phase == "preparing":
+            return _pause_unavailable("SESSION_PREPARING")
+        if phase == "stopping":
+            return _pause_unavailable("SESSION_STOPPING")
+        if phase == "paused":
+            if control.requested:
+                return _pause_state("paused", control.requested_at, control.applied_at)
+            return _pause_state("resuming", control.requested_at, control.applied_at)
+        if control.requested:
+            return _pause_state("pausing", control.requested_at, "")
+        return _pause_state("running", "", "")
+
+    def request_pause(self) -> bool:
+        control = self._pause
+        if control is None:
+            return False
+        state = self.pause_document()["state"]
+        if state not in {"running", "pausing", "paused"}:
+            return False
+        return control.request()
+
+    def request_resume(self) -> bool:
+        control = self._pause
+        if control is None:
+            return False
+        if self.pause_document()["state"] not in {"paused", "resuming"}:
+            return False
+        return control.resume()
+
     def _run(
         self,
         directory: Path,
@@ -287,6 +425,7 @@ class SessionJobs:
         java: Path,
         env: dict[str, str],
         body: dict[str, Any],
+        job_pause: _JobPause,
     ) -> None:
         deadline = time.monotonic() + body["durationSeconds"]
         done = threading.Event()
@@ -366,6 +505,7 @@ class SessionJobs:
                     server_profile=profile,
                     handshake_timeout=90,
                     autonomous=ask,
+                    action_pause=job_pause if ask is not None else None,
                     before_client_launch=check,
                     model_environment=env,
                 )
@@ -392,6 +532,10 @@ class SessionJobs:
             job.update(phase="failed", reason="SESSION_JOB_FAILED")
         finally:
             done.set()
+            # A pause asked for while the run was ending dies with the run: the record
+            # below is the last word, and a request that outlived it would make the next
+            # read claim a pause this job never reached.
+            job_pause.finished()
             if stopper.ident is not None:
                 stopper.join(timeout=15)
             try:
