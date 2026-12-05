@@ -1158,6 +1158,8 @@ MINEKIN_DEMO_VOLUME=minekin-local-demo2 MINEKIN_DEMO_KIN=kin-3x3-fresh-20261002 
 
 **机制侧无歧义**：`retreat` 从"只对可见敌对出示、一步 1.5s"扩为三段——①威胁在视时反向一步；②**带伤无靶**（`recent_damage`，即两次读数间的生命下降）与**刚重生**（`just_respawned`，一次 CONFIRMED 重生）时以**具名 hold**（`hold_seconds` 4s ≈ 17 格，越过 8 格威胁圈）沿当前朝向直走（`bearing: current_heading_on_named_hold`），details 逐字含 `moved_blocks`（最大 15.28）；③被继续打中时 4s 档走。**重试预算不再永久吃掉反射**：新的伤害事件/新重生像"新出现的掉落物退还 collect"一样退还 `retreat`（`ed70394`，run-98 第三夜的四次死亡正是预算排除后无步可用）。**死亡窗口**：四发里白天窗死亡为零、死亡全部聚在夜窗；跨 run 死亡数 55/17/45/21 区分不出行为改善（世界方差主导，n=1），因此**只声称机制、不声称存活率**。**结论按实**：无避难所、无光源、无反击的 Kin 在平坦世界夜晚的围攻里撑不过几分钟；"多个游戏日内自主维持生活"**未达成**，下一杠杆三选一（战斗/光照/避难所）。**不声明**：普通运行记录、非 sealed；候选字节未封存/登记；`time set` 压缩的是墙钟不是游戏语义。
 
+**2026-12-06 补记**：生存处境现在以 `survival` 进入模型摘要，安全档位与摘要从同一处取值，见 `docs/development-execution-plan.md` 追加四十二。一次确认的重生让下一步读 `recovering`，直到下一步确认的普通步；模型是否据此先离开重生点，等活体窗口。
+
 ## 六之二十七、"打回去"机制落地：一个键两用、脚-脚偏移、重发瞄准、追着打的跳靶（2026-10-05，runs `b2e3ebeaa70b…`/`b77dac8d…`/`cfbdfa76…`/`9a4a82c3…`/`7113f1ad…`，server run 目录 `run-102..run-106`，召唤场景 `MINEKIN_DOMAIN_SUMMON=minecraft:slime`）
 
 **命令形状**（与 §六之二十六 同，去时间排程、加召唤）：`MINEKIN_DOMAIN_SUMMON=minecraft:slime MINEKIN_DEMO_GOAL_PRODUCT=minecraft:stick MINEKIN_DEMO_GOAL_QUANTITY=64 MINEKIN_DEMO_AUTONOMOUS_STEPS=128 MINEKIN_DEMO_AUTONOMOUS_WAIT_SECONDS=900` ＋ 候选 profile ＋ 归档绑定，`demo.sh --autonomous`。

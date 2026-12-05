@@ -101,6 +101,11 @@ from minekin_core.domain.skill_parameters import (
     MAX_QUANTITY,
     validate_arguments,
 )
+from minekin_core.domain.survival import (
+    SAFETY_NEED_BY_PHASE,
+    survival_phase,
+    survival_reading,
+)
 from minekin_core.domain.visible_entities import (
     SUMMARY_ENTITY_LIMIT,
     nearest_visible,
@@ -889,8 +894,9 @@ def needs_from(milestone: Milestone | None, reading: WorldObservationValue) -> d
     milestone wants is more secure than holding something a craft could turn into, which is more
     secure than holding what the mind cannot do anything with. With no milestone standing the
     middle rung is the table's answer — some craft could run — so the needs say something about
-    the reading rather than about a product this module used to name. `safety` reads health and
-    food and only orders actions — no number here generates a line of dialogue.
+    the reading rather than about a product this module used to name. `safety` reads the body's
+    survival phase (health, food, and a hostile the client renders in reach) and only orders
+    actions — no number here generates a line of dialogue.
     """
 
     if goal_held(milestone, reading):
@@ -905,17 +911,16 @@ def needs_from(milestone: Milestone | None, reading: WorldObservationValue) -> d
 
 
 def safety_need(reading: WorldObservationValue) -> int:
-    """The current body's urgency, without consulting goals or recipe knowledge."""
-    health = reading.self_state.health
-    max_health = reading.self_state.max_health or 1.0
-    food = reading.self_state.food
-    if not reading.self_state.alive:
-        return 9
-    elif health < max_health * 0.5 or food <= 2:
-        return 7
-    elif health < max_health * 0.9 or food <= 6:
-        return 3
-    return 1
+    """The current body's urgency, without consulting goals or recipe knowledge.
+
+    The number is read off the same survival phase the model's summary carries, so a
+    visible hostile or a low food bar cannot mean one thing to the ordering number and
+    another to the answerer. The two facts a single reading cannot carry — a health
+    drop between readings and a confirmed respawn — are folded in by `PlayerMind._needs`.
+    """
+
+    phase = survival_phase(reading, recent_damage=False, just_respawned=False)
+    return SAFETY_NEED_BY_PHASE[phase]
 
 
 def _nearest_drop(reading: WorldObservationValue) -> EntityCandidate | None:
@@ -941,6 +946,9 @@ def observation_summary(
     milestone: Milestone | None,
     reading: WorldObservationValue,
     own_account_id: str = "",
+    *,
+    recent_damage: bool = False,
+    just_respawned: bool = False,
 ) -> dict[str, object]:
     """What this side read, in the fields an answerer needs in order to fill an argument in.
 
@@ -962,6 +970,11 @@ def observation_summary(
     reach — it states the curated boundary to the answerer instead of letting it guess at foods
     the skill would refuse by name, and it leaves out bag-only stacks for the same reason it
     exists: a listed item is one the skill can actually run for.
+
+    `survival` is the body's condition named once: the most urgent condition this reading and
+    the last step show, with every fact behind it in `because`. The two keyword arguments are
+    the local facts a single reading cannot carry — a health drop between readings and a
+    confirmed respawn — so a caller that has only the reading gets the reading's own answer.
     """
 
     counts: dict[str, int] = {}
@@ -1044,6 +1057,9 @@ def observation_summary(
         "alive": reading.self_state.alive,
         "respawn_available": reading.self_state.respawn_available,
     }
+    summary["survival"] = survival_reading(
+        reading, recent_damage=recent_damage, just_respawned=just_respawned
+    )
     if reading.chat:
         # What other players said to the client, in arrival order: another
         # account's words with their sender attached — and with the account key
@@ -1355,9 +1371,9 @@ class PlayerMind:
     #: comparison is between two readings of the world and never a reading against itself.
     last_health: float | None = field(default=None, init=False)
     recent_damage: bool = field(default=False, init=False)
-    #: True from a CONFIRMED respawn until the first CONFIRMED step that is not one. The
-    #: spot the death happened on is the one place the next reading has already proven
-    #: dangerous (the 2026-10-05 soak: 37 deaths, every respawn back into the same camp),
+    #: True from a CONFIRMED respawn until the first CONFIRMED step that is not one. A
+    #: respawn puts the body back at its spawn point with no step since that showed the
+    #: ground safe; in the 2026-10-05 soak that was the same camp 37 deaths happened in,
     #: so the first thing this mind does with a body again is carry it off that spot.
     just_respawned: bool = field(default=False, init=False)
     empty_container_aim: tuple[object, ...] | None = field(default=None, init=False)
@@ -1425,15 +1441,22 @@ class PlayerMind:
         return threat
 
     def _needs(self, reading: WorldObservationValue) -> dict[str, int]:
-        """`needs_from` with the danger overlay: a threat reads at the badly-hurt tier.
+        """`needs_from` with the two facts a single reading cannot carry.
 
-        The same number the break guard already honours, so every consumer of `needs` — the
-        local order and the request sent to a model — sees the escalation from one seam.
+        A health drop between readings and a confirmed respawn are about a pair of readings
+        or the last step, so the module function cannot see them. The survival phase with
+        those facts folded in is the same one the model's summary prints, and its safety
+        number is the escalation the break guard already honoured. Every consumer of
+        `needs` — the local order and the request sent to a model — reads it from one seam.
         """
 
         needs = needs_from(self.goal, reading)
-        if self._threat(reading) is not None:
-            needs["safety"] = max(needs["safety"], 7)
+        phase = survival_phase(
+            reading,
+            recent_damage=self.recent_damage,
+            just_respawned=self.just_respawned,
+        )
+        needs["safety"] = max(needs["safety"], SAFETY_NEED_BY_PHASE[phase])
         return needs
 
     def _imminent_protection(
@@ -1688,8 +1711,8 @@ class PlayerMind:
             and (self.recent_damage or self.just_respawned)
         ):
             # A threat the client renders is not the only thing worth leaving: a health
-            # drop is damage a hit already did, and a respawn is a spot the world has
-            # already proven deadly around. Both outrank staying -- the 2026-10-05 soak
+            # drop is damage a hit already did, and a respawn is a spot no step since
+            # has shown safe. Both outrank staying -- the 2026-10-05 soak
             # died 37 times in one night with nothing hostile ever in sight (the kills
             # landed between readings), because the offer needed a rendered hostile to
             # exist at all. The step is still the skill's: a named hold, and the world's
@@ -1759,7 +1782,13 @@ class PlayerMind:
             return intent
 
         self.intent_generation += 1
-        summary = observation_summary(self.goal, reading, own_account_id=self.own_account_id)
+        summary = observation_summary(
+            self.goal,
+            reading,
+            own_account_id=self.own_account_id,
+            recent_damage=self.recent_damage,
+            just_respawned=self.just_respawned,
+        )
         if self.craft_knowledge is not None:
             summary["craft_options"] = list(self.craft_options_for(reading))
             summary["public_recipe_knowledge"] = self.craft_knowledge.as_document()
@@ -2349,7 +2378,7 @@ class PlayerMind:
                 # hold be the name of the claim.
                 hold = RETREAT_FLEE_SECONDS if asked_hold is None else asked_hold
                 reason = (
-                    "get off the spot the last death happened on"
+                    "get clear of the respawn point before working"
                     if self.just_respawned and not self.recent_damage
                     else "keep moving -- hurt, with nothing hostile in sight"
                 )

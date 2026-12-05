@@ -2569,6 +2569,10 @@ def test_a_health_drop_is_a_hit_even_with_nothing_in_view() -> None:
     assert intent.plan.calls[0].hold_seconds == RETREAT_FLEE_SECONDS
     summary = cast(dict[str, object], provider.requests[-1].observation_summary)
     assert summary["danger"] == {"recent_damage": True}
+    assert summary["survival"] == {
+        "phase": "in_danger",
+        "because": ["taking_damage", "health_below_90_percent"],
+    }
     assert provider.requests[-1].needs["safety"] >= 7
 
     # The next unhurt reading is not a hit: the flag is about the pair of readings, not a
@@ -2577,12 +2581,12 @@ def test_a_health_drop_is_a_hit_even_with_nothing_in_view() -> None:
     assert mind.next_intent(recovered).skill == "break_seen_block"
 
 
-def test_a_respawn_makes_the_next_step_off_the_death_spot() -> None:
+def test_a_respawn_makes_the_next_step_off_the_respawn_point() -> None:
     """The 2026-10-05 soak: 37 deaths in one night, every respawn back into the same camp
     with nothing hostile rendered between the hops -- the reading offered another scan and
     the Kin died scanning. A CONFIRMED respawn now puts 'leave' in the offer until the
     first CONFIRMED step that is not one, and the leave is a named hold: the one leg of
-    retreat that needs no bearing, because the ground itself is the evidence."""
+    retreat that needs no bearing, because the respawn itself is the reason to move."""
 
     mind, _ = mind_with()
     dead = reading(self_state=replace(state(alive=False), respawn_available=True))
@@ -2594,11 +2598,68 @@ def test_a_respawn_makes_the_next_step_off_the_death_spot() -> None:
     assert leaving.skill == "retreat"
     assert leaving.arguments["hold_seconds"] == RETREAT_FLEE_SECONDS
     assert leaving.plan.calls[0].hold_seconds == RETREAT_FLEE_SECONDS
-    assert leaving.reason == "get off the spot the last death happened on"
+    assert leaving.reason == "get clear of the respawn point before working"
     mind.record_result(leaving, outcome(ActionResultClass.CONFIRMED), reading(tick=200))
 
-    # The spot has been left: the ordinary order resumes on the next calm reading.
+    # The respawn point has been left: the ordinary order resumes on the next calm reading.
     assert mind.next_intent(reading(tick=210, aim=block_aim())).skill == "break_seen_block"
+
+
+def test_a_visible_hostile_alone_reads_as_danger_in_the_summary_and_the_safety_tier() -> None:
+    """The phase and the tier are one reading: a hostile the client renders in sight
+    within threat range raises the ordering number even before any damage lands, and
+    the summary names both the danger and the fact behind it."""
+
+    observed = reading(entities=(slime(at=2.0),))
+
+    assert needs_from(GOAL, observed)["safety"] == 7
+    assert observation_summary(GOAL, observed)["survival"] == {
+        "phase": "in_danger",
+        "because": ["hostile_nearby"],
+    }
+    assert needs_from(GOAL, reading(entities=(slime(at=9.0),)))["safety"] == 1
+
+
+def test_the_model_is_told_a_respawn_just_happened_and_when_the_ground_is_left() -> None:
+    """A respawn was local state: the model saw full health and no danger on the next
+    reading and had no way to know the ground under it was where the last death
+    happened. The summary now names recovering for exactly that step, and the choice
+    stays the model's: the retreat is offered, not forced, and any confirmed step
+    clears the phase."""
+
+    mind, _ = mind_with(
+        Decision(skill_id="respawn", reason="back", intent_generation=1),
+        Decision(skill_id="break_seen_block", reason="work", intent_generation=2),
+        Decision(skill_id="break_seen_block", reason="work", intent_generation=3),
+        policy=DecisionPolicy.MODEL,
+    )
+    provider = cast(ScriptedProvider, mind.provider)
+    dead = reading(self_state=replace(state(alive=False), respawn_available=True))
+    respawn = mind.next_intent(dead)
+    assert respawn.skill == "respawn"
+    dead_summary = cast(dict[str, object], provider.requests[-1].observation_summary)
+    assert dead_summary["survival"] == {"phase": "dead", "because": ["not_alive"]}
+
+    mind.record_result(respawn, outcome(ActionResultClass.CONFIRMED), reading(tick=150))
+    leaving = mind.next_intent(reading(tick=160, aim=block_aim()))
+    assert leaving.skill == "break_seen_block"
+    assert "retreat" in provider.requests[-1].feasible_skill_ids
+    recovering = cast(dict[str, object], provider.requests[-1].observation_summary)
+    assert recovering["survival"] == {"phase": "recovering", "because": ["just_respawned"]}
+
+    mind.record_result(leaving, outcome(ActionResultClass.CONFIRMED), reading(tick=200))
+    calm = mind.next_intent(reading(tick=210, aim=block_aim()))
+    assert calm.skill == "break_seen_block"
+    lived = cast(dict[str, object], provider.requests[-1].observation_summary)
+    assert lived["survival"] == {"phase": "stable", "because": []}
+
+
+def test_the_system_prompt_explains_the_survival_reading_and_recovery() -> None:
+    from minekin_core.adapters.model.openai_compatible import SYSTEM_PROMPT
+
+    assert "survival" in SYSTEM_PROMPT
+    assert "recovering" in SYSTEM_PROMPT
+    assert "no step since has shown the ground around it safe" in SYSTEM_PROMPT
 
 
 def test_a_hit_with_a_threat_in_sight_escalates_the_hold() -> None:
