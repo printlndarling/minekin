@@ -555,6 +555,12 @@ class DecisionRequest:
     #: people who share one. Bounded by the recall that fills it and by the
     #: drain that introduced the speakers.
     actor_context: Mapping[str, object] = field(default_factory=dict[str, object])
+    #: The Kin's own earlier conclusions about those same accounts, keyed the same
+    #: way. Each packet is the belief reader's bounded window, with the chat line
+    #: every conclusion was drawn from and when it was recorded. A conclusion is
+    #: history of the Kin's judgment — never a fact about the person, never
+    #: player testimony and never permission.
+    actor_beliefs: Mapping[str, object] = field(default_factory=dict[str, object])
 
     def __post_init__(self) -> None:
         if not self.observation_ref:
@@ -571,6 +577,8 @@ class DecisionRequest:
             raise ValueError("need urgency cannot be negative")
         if len(self.actor_context) > MAX_ACTOR_CONTEXT:
             raise ValueError(f"actor context is bounded at {MAX_ACTOR_CONTEXT} speaking accounts")
+        if len(self.actor_beliefs) > MAX_ACTOR_CONTEXT:
+            raise ValueError(f"actor beliefs are bounded at {MAX_ACTOR_CONTEXT} speaking accounts")
 
 
 @dataclass(frozen=True, slots=True)
@@ -601,6 +609,10 @@ class Decision:
     #: The close the answer attached, under the same rule: carried bounded and unjudged,
     #: judged and recorded only by the session layer.
     close_commitment: object | None = None
+    #: The belief candidate the answer attached about one of the accounts it was shown,
+    #: under the same rule: carried bounded and unjudged, judged and recorded only by
+    #: the session layer against the references that offer showed.
+    belief: object | None = None
 
     def as_document(self) -> dict[str, object]:
         return {
@@ -648,10 +660,11 @@ class ModelUnavailable:
         }
 
 
-#: How much of an attached commitment or close suggestion is even carried toward the gate,
-#: and how many of its fields. The suggestion is remote text headed for a durable row, so it
-#: is redacted and shrunk here; whether it may BECOME a row is `domain.commitment`'s
-#: decision, and every refusal it names is recorded by the caller rather than swallowed.
+#: How much of an attached commitment, close or belief suggestion is even carried toward
+#: the gate, and how many of its fields. The suggestion is remote text headed for a durable
+#: row, so it is redacted and shrunk here; whether it may BECOME a row is
+#: `domain.commitment`'s or `domain.belief`'s decision, and every refusal it names is
+#: recorded by the caller rather than swallowed.
 _SUGGESTION_ECHO_CHARS: Final = 512
 _SUGGESTION_ECHO_KEYS: Final = 8
 
@@ -684,7 +697,7 @@ def _redacted_free_text(
 
 
 def _bounded_suggestion(value: object, *, secrets: tuple[str, ...]) -> object | None:
-    """The answer's commitment or close field, redacted and shrunk for the road.
+    """The answer's commitment, close or belief field, redacted and shrunk for the road.
 
     Never judged here. A non-object value is carried as it read rather than collapsed
     to nothing: "the answer attached a field of the wrong shape" is a refusal the gate
@@ -720,6 +733,7 @@ def compose_decision(
     arguments: Mapping[str, object] | None = None,
     commitment: object | None = None,
     close_commitment: object | None = None,
+    belief: object | None = None,
     secrets: tuple[str, ...] = (),
 ) -> Decision | ModelUnavailable:
     """Judge one proposed choice, and the ask that came with it, against the offer.
@@ -747,10 +761,11 @@ def compose_decision(
     afterwards is it cut to length — cutting first would let a slice of a credential survive
     as a fragment too short for any pattern to recognise.
 
-    The commitment a decision may carry rides under the same rule — redacted and bounded
-    here, and unjudged on purpose: the schema, budgets and evidence check for commitments
-    live in `domain.commitment`, so the answer's suggestion never bypasses a gate by
-    arriving through this one.
+    The commitment a decision may carry, and the belief it may attach about one of the
+    accounts it was shown, ride under the same rule — redacted and bounded here, and
+    unjudged on purpose: the schema, budgets and evidence check live in
+    `domain.commitment` and `domain.belief`, so the answer's suggestion never bypasses a
+    gate by arriving through this one.
     """
 
     supplied = request.intent_generation if intent_generation is None else intent_generation
@@ -775,6 +790,7 @@ def compose_decision(
         arguments=redacted,
         commitment=_bounded_suggestion(commitment, secrets=secrets),
         close_commitment=_bounded_suggestion(close_commitment, secrets=secrets),
+        belief=_bounded_suggestion(belief, secrets=secrets),
     )
 
 

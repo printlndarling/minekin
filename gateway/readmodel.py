@@ -35,6 +35,8 @@ from minekin_core.adapters.sqlite.connection import connect_reader
 from minekin_core.adapters.sqlite.session_log import (
     AUTH_POLICY_FROZEN,
     AUTONOMOUS_RUN_HALTED,
+    BELIEF_RECORDED,
+    BELIEF_REJECTED,
     CLIENT_EXITED,
     COMMITMENT_CLOSED,
     COMMITMENT_RECORDED,
@@ -1172,6 +1174,11 @@ TIMELINE_READING: Final[Mapping[str, tuple[str, str]]] = {
     COMMITMENT_RECORDED: ("decision", "applied"),
     COMMITMENT_CLOSED: ("decision", "applied"),
     COMMITMENT_REJECTED: ("decision", "rejected"),
+    # Slice C's person beliefs: the mind's own conclusions as the gateway judged
+    # them. `applied` says Core kept the conclusion, not that it is true; a
+    # refusal is the matrix cell in the payload's name.
+    BELIEF_RECORDED: ("decision", "applied"),
+    BELIEF_REJECTED: ("decision", "rejected"),
     # The one row whose outcome this table cannot carry: whether it was applied is a reading
     # of its own payload, so the entry below is only the fallback when that reading fails.
     SESSION_IDENTITY_COMPARED: ("observation", "unknown"),

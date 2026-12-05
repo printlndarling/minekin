@@ -1266,6 +1266,16 @@ class MindIntent:
     #: The close the honoured model answer attached, carried beside the commitment under
     #: the same rule: only an answer this side would run may end one of its intentions.
     close_commitment: object | None = None
+    #: The belief candidate the honoured model answer attached about one of the accounts
+    #: it was shown. Unjudged here: `domain.belief` judges it against the references
+    #: below, at the session layer that records the verdict.
+    belief: object | None = None
+    #: The references that offer showed: each chat-line event id mapped to the account
+    #: that said it, and each account mapped to the belief event ids visible for
+    #: revision. Carried with the candidate so the verdict is judged against the offer
+    #: that produced it, not against the ledger's later state.
+    belief_witnesses: Mapping[str, str] = field(default_factory=dict[str, str])
+    shown_beliefs: Mapping[str, tuple[str, ...]] = field(default_factory=dict[str, tuple[str, ...]])
 
     @property
     def skill(self) -> str:
@@ -1323,6 +1333,12 @@ class PlayerMind:
     #: invented one. The callable is the session's (it owns the database path);
     #: the mind only decides when a speaker has earned a lookup.
     actor_history: Callable[[str], Mapping[str, object]] | None = None
+    #: A deterministic lookup for the Kin's own recorded conclusions about one
+    #: account, by the same stable key. `None` means this run has no ledger to ask:
+    #: the request then carries no beliefs rather than an invented memory. The
+    #: callable is the session's; the mind only decides when a speaker has earned
+    #: a lookup — the same speakers whose history it asks for.
+    actor_beliefs: Callable[[str], Mapping[str, object]] | None = None
     #: The account id this run's client launched as, when the launcher recorded
     #: one — the Kin's own voice. A chat line whose key matches it is marked
     #: `own` and never becomes an actor to ask about: the server echoed words
@@ -1868,7 +1884,13 @@ class PlayerMind:
         # the ledger it wrote itself. The packet is history — what they said
         # before — never a fact about now and never a permission.
         actor_context: dict[str, object] = {}
-        if self.actor_history is not None:
+        actor_beliefs: dict[str, object] = {}
+        # What the request showed, kept beside the candidate it may produce: each
+        # chat line's event id mapped to the account that said it, and each account
+        # mapped to the belief rows visible for revision.
+        belief_witnesses: dict[str, str] = {}
+        shown_beliefs: dict[str, tuple[str, ...]] = {}
+        if self.actor_history is not None or self.actor_beliefs is not None:
             own_account = canonical_account_id(self.own_account_id)
             # The request has room for a bounded number of accounts. A busy drain
             # can name more, and the request constructor refuses the overflow;
@@ -1889,7 +1911,32 @@ class PlayerMind:
                 summary["actor_context_omitted"] = len(speakers) - len(kept)
             # Back to arrival order for the mapping the model reads.
             for key in reversed(kept):
-                actor_context[key] = dict(self.actor_history(key))
+                if self.actor_history is not None:
+                    history = dict(self.actor_history(key))
+                    actor_context[key] = history
+                    records = history.get("records")
+                    if isinstance(records, list):
+                        for record in cast("list[object]", records):
+                            if not isinstance(record, Mapping):
+                                continue
+                            event_id = cast("Mapping[str, object]", record).get("event_id")
+                            if isinstance(event_id, str) and event_id:
+                                belief_witnesses[event_id] = key
+                if self.actor_beliefs is not None:
+                    packet = dict(self.actor_beliefs(key))
+                    records = packet.get("records")
+                    belief_ids: list[str] = []
+                    if isinstance(records, list):
+                        for record in cast("list[object]", records):
+                            if not isinstance(record, Mapping):
+                                continue
+                            event_id = cast("Mapping[str, object]", record).get("event_id")
+                            if isinstance(event_id, str) and event_id:
+                                belief_ids.append(event_id)
+                    if records:
+                        actor_beliefs[key] = packet
+                    if belief_ids:
+                        shown_beliefs[key] = tuple(belief_ids)
         request = DecisionRequest(
             observation_ref=observation_ref(reading),
             needs=self._needs(reading),
@@ -1900,6 +1947,7 @@ class PlayerMind:
             persona=self.persona,
             session_history=self.session_history,
             actor_context=actor_context,
+            actor_beliefs=actor_beliefs,
             budget_remaining_micro=self.ledger.remaining(),
             intent_generation=self.intent_generation,
         )
@@ -1908,6 +1956,7 @@ class PlayerMind:
         arguments: Mapping[str, object] = {}
         commitment: object | None = None
         close_commitment: object | None = None
+        belief: object | None = None
         needs = self._needs(reading)
         skill: str = ""
         source: str = ""
@@ -1941,6 +1990,7 @@ class PlayerMind:
                     # gets to be an intention in the first place.
                     commitment = answer.commitment
                     close_commitment = answer.close_commitment
+                    belief = answer.belief
             elif isinstance(answer, Decision):
                 refusal = UnavailableReason.DECISION_OUT_OF_BOUNDS.value
             else:
@@ -2014,6 +2064,9 @@ class PlayerMind:
             arguments=honoured,
             commitment=commitment,
             close_commitment=close_commitment,
+            belief=belief,
+            belief_witnesses=belief_witnesses,
+            shown_beliefs=shown_beliefs,
             persona_context_ref=(
                 str(self.persona.decision_context()["manifest_sha256"])
                 if source == DECISION_FROM_MODEL and self.persona is not None
@@ -2888,6 +2941,7 @@ def mind_for(
     session_history: Mapping[str, object] | None = None,
     craft_knowledge: CraftKnowledge | None = None,
     actor_history: Callable[[str], Mapping[str, object]] | None = None,
+    actor_beliefs: Callable[[str], Mapping[str, object]] | None = None,
     own_account_id: str = "",
 ) -> PlayerMind:
     """Build a mind for one session from what the session already resolved.
@@ -2918,5 +2972,6 @@ def mind_for(
         session_history={} if session_history is None else dict(session_history),
         craft_knowledge=craft_knowledge,
         actor_history=actor_history,
+        actor_beliefs=actor_beliefs,
         own_account_id=own_account_id,
     )

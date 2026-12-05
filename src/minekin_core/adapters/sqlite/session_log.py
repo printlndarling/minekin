@@ -97,6 +97,16 @@ COMMITMENT_CLOSED = "CommitmentClosed"
 #: refusal is worth a row for the same reason a stop is — the reader of a run that
 #: promised itself nothing should see whether nothing was proposed or everything was.
 COMMITMENT_REJECTED = "CommitmentRejected"
+#: One conclusion about one account the judging site accepted: the Kin's own
+#: belief, the chat line it was drawn from and the reading under which it was
+#: recorded. A revision is another row of this same type naming what it replaced
+#: (`supersedes_ref`), so history is never rewritten; the reader subtracts
+#: replaced rows and keeps the old one where it was.
+BELIEF_RECORDED = "BeliefRecorded"
+#: The same candidate refused, by name, with bounded diagnostics and no raw text:
+#: a reader of a run that concluded nothing new should see whether nothing was
+#: proposed or everything was refused.
+BELIEF_REJECTED = "BeliefRejected"
 #: Player chat the client heard, one row per line, carrying its sender: another
 #: account's words with attribution, recorded because the memory contract's episode
 #: layer is exactly this (亲历、玩家陈述) and because trust must survive every later
@@ -142,6 +152,8 @@ SESSION_EVENT_TYPES = frozenset(
         COMMITMENT_RECORDED,
         COMMITMENT_CLOSED,
         COMMITMENT_REJECTED,
+        BELIEF_RECORDED,
+        BELIEF_REJECTED,
         PLAYER_CHAT_OBSERVED,
         PLAYER_CHAT_OMITTED,
         KIN_SAID,

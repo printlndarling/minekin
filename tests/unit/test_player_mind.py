@@ -978,6 +978,158 @@ def test_the_model_is_told_that_an_omitted_history_is_unknown_not_empty() -> Non
     assert "unknown, not empty" in SYSTEM_PROMPT
 
 
+def test_a_speakers_recorded_beliefs_ride_the_next_request_by_their_key() -> None:
+    """Slice C's consumer half, wired: when a known account speaks, the request
+    carries what the Kin concluded about that account, under the same exact key
+    the history uses. An unkeyed line asks about nobody, and a speaker whose
+    history was shown earns one belief lookup, not one per line."""
+
+    asked_history: list[str] = []
+    asked_beliefs: list[str] = []
+
+    def history(sender_id: str) -> dict[str, object]:
+        asked_history.append(sender_id)
+        return {
+            "status": "found",
+            "records": [
+                {"event_id": f"event-line-{sender_id}", "sender_id": sender_id, "text": "before"}
+            ],
+        }
+
+    def beliefs(sender_id: str) -> dict[str, object]:
+        asked_beliefs.append(sender_id)
+        return {
+            "status": "found",
+            "records": [
+                {
+                    "event_id": f"event-belief-{sender_id}",
+                    "subject": sender_id,
+                    "statement": "keeps their word",
+                }
+            ],
+        }
+
+    provider = ScriptedProvider(
+        Decision(skill_id="use_target", reason="use what is in view", intent_generation=1)
+    )
+    mind = mind_for(
+        provider,
+        CostLedger(run_cost_cap=CAP),
+        kin_id="kin-01",
+        goal=GOAL,
+        policy=DecisionPolicy.MODEL,
+        actor_history=history,
+        actor_beliefs=beliefs,
+    )
+    subject = replace(
+        reading(aim=block_aim(), items=((0, PLANKS, 5),)),
+        chat=(
+            ChatMessageValue(game_tick=99, sender="Alex", text="hi", sender_id="key-1"),
+            ChatMessageValue(game_tick=99, sender="Bo", text="unkeyed", sender_id=""),
+        ),
+    )
+
+    mind.next_intent(subject)
+
+    request = provider.requests[0]
+    assert asked_history == ["key-1"]
+    assert asked_beliefs == ["key-1"]
+    assert request.actor_beliefs == {
+        "key-1": {
+            "status": "found",
+            "records": [
+                {
+                    "event_id": "event-belief-key-1",
+                    "subject": "key-1",
+                    "statement": "keeps their word",
+                }
+            ],
+        }
+    }
+
+
+def test_a_belief_the_model_attached_carries_the_references_the_offer_showed() -> None:
+    """The judging site cannot see the offer, so the intent carries the exact
+    references it showed: which line belongs to which account, and which beliefs
+    were visible for revision. The candidate itself travels unjudged."""
+
+    candidate = {
+        "subject": "key-1",
+        "statement": "keeps their word",
+        "evidence_ref": "event-line-key-1",
+    }
+    provider = ScriptedProvider(
+        Decision(
+            skill_id="use_target",
+            reason="use what is in view",
+            intent_generation=1,
+            belief=candidate,
+        )
+    )
+    mind = mind_for(
+        provider,
+        CostLedger(run_cost_cap=CAP),
+        kin_id="kin-01",
+        goal=GOAL,
+        policy=DecisionPolicy.MODEL,
+        actor_history=lambda sender_id: {
+            "status": "found",
+            "records": [
+                {"event_id": f"event-line-{sender_id}", "sender_id": sender_id, "text": "before"}
+            ],
+        },
+        actor_beliefs=lambda sender_id: {
+            "status": "found",
+            "records": [{"event_id": f"event-belief-{sender_id}", "subject": sender_id}],
+        },
+    )
+    subject = replace(
+        reading(aim=block_aim(), items=((0, PLANKS, 5),)),
+        chat=(ChatMessageValue(game_tick=99, sender="Alex", text="hi", sender_id="key-1"),),
+    )
+
+    intent = mind.next_intent(subject)
+
+    assert intent.kind is MindDecisionKind.INTENT
+    assert intent.belief == candidate
+    assert intent.belief_witnesses == {"event-line-key-1": "key-1"}
+    assert intent.shown_beliefs == {"key-1": ("event-belief-key-1",)}
+
+
+def test_a_belief_never_rides_a_refused_answer_or_a_rule_step() -> None:
+    refused, _ = mind_with(
+        Decision(
+            skill_id="mine_diamonds",
+            reason="why not",
+            intent_generation=1,
+            belief={
+                "subject": "key-1",
+                "statement": "keeps their word",
+                "evidence_ref": "event-line-1",
+            },
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+    refused_intent = refused.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
+    assert refused_intent.kind is MindDecisionKind.HOLD
+    assert refused_intent.belief is None
+
+    ruled, _ = mind_with()
+    ruled_intent = ruled.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
+    assert ruled_intent.kind is MindDecisionKind.INTENT
+    assert ruled_intent.source == DECISION_FROM_LOCAL
+    assert ruled_intent.belief is None
+
+
+def test_the_model_is_told_what_a_belief_is_and_where_it_may_cite() -> None:
+    from minekin_core.adapters.model.openai_compatible import SYSTEM_PROMPT
+
+    assert "actor_beliefs" in SYSTEM_PROMPT
+    assert '"belief"' in SYSTEM_PROMPT
+    assert "your own earlier conclusion" in SYSTEM_PROMPT
+    assert "not a world fact or permission" in SYSTEM_PROMPT
+
+
 def test_the_kins_own_echoed_line_is_marked_and_never_becomes_an_actor_to_ask_about() -> None:
     """The server echoes what the Kin said; the mind marks the line `own` and does
     not look itself up as a third party — its own history is the ledger it wrote

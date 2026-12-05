@@ -252,6 +252,7 @@ def decision_content(
     arguments: Mapping[str, object] | None = None,
     commitment: object | None = None,
     close_commitment: object | None = None,
+    belief: object | None = None,
 ) -> bytes:
     payload: dict[str, object] = {"skill_id": skill_id, "reason": reason}
     if arguments is not None:
@@ -262,6 +263,8 @@ def decision_content(
         payload["commit"] = commitment
     if close_commitment is not None:
         payload["close_commitment"] = close_commitment
+    if belief is not None:
+        payload["belief"] = belief
     return envelope(json.dumps(payload))
 
 
@@ -295,6 +298,7 @@ def offer(
     intent_generation: int = GENERATION,
     observation_summary: Mapping[str, object] | None = None,
     actor_context: Mapping[str, object] | None = None,
+    actor_beliefs: Mapping[str, object] | None = None,
 ) -> DecisionRequest:
     return DecisionRequest(
         observation_ref="obs-1042",
@@ -303,6 +307,7 @@ def offer(
         feasible_skill_ids=feasible_skill_ids,
         observation_summary={} if observation_summary is None else dict(observation_summary),
         actor_context={} if actor_context is None else dict(actor_context),
+        actor_beliefs={} if actor_beliefs is None else dict(actor_beliefs),
         persona_seed="kin-77:curious",
         budget_remaining_micro=400_000,
         intent_generation=intent_generation,
@@ -446,6 +451,53 @@ def test_a_close_the_answer_attached_rides_into_the_decision(
     }
 
 
+def test_a_belief_the_answer_attached_rides_into_the_decision(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    """The whole road for slice C's person candidate: reply JSON -> parsed -> carried.
+
+    This layer only delivers; the schema, bounds and evidence check run in
+    `domain.belief` at the judging site. The reference is the event id of a line
+    the offer showed under actor_context, not the observation handle.
+    """
+
+    endpoint = serve(
+        Behavior(
+            body=decision_content(
+                "chop_tree",
+                "Alex is worth listening to",
+                belief={
+                    "subject": "key-1",
+                    "statement": "keeps their word",
+                    "evidence_ref": "event-line-1",
+                },
+            )
+        )
+    )
+    provider = OpenAICompatibleProvider(config_for(endpoint), environment())
+
+    answered = provider.decide(offer())
+
+    assert isinstance(answered, Decision)
+    assert answered.belief == {
+        "subject": "key-1",
+        "statement": "keeps their word",
+        "evidence_ref": "event-line-1",
+    }
+
+
+def test_actor_beliefs_travel_as_data_under_their_account_keys(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    endpoint = serve(Behavior(body=decision_content("wait", "the light is going")))
+    provider = OpenAICompatibleProvider(config_for(endpoint), environment())
+    beliefs = {"key-1": {"status": "found", "records": [{"event_id": "event-belief-1"}]}}
+
+    provider.decide(offer(actor_beliefs=beliefs))
+
+    assert shown_offer(endpoint.arrivals[0])["actor_beliefs"] == beliefs
+
+
 def test_a_reply_without_a_commitment_leaves_the_field_absent(
     serve: Callable[[Behavior], Endpoint],
 ) -> None:
@@ -457,6 +509,7 @@ def test_a_reply_without_a_commitment_leaves_the_field_absent(
     assert isinstance(answered, Decision)
     assert answered.commitment is None
     assert answered.close_commitment is None
+    assert answered.belief is None
 
 
 def test_the_actor_context_travels_as_data_under_its_account_keys(

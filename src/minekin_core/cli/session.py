@@ -89,6 +89,7 @@ from minekin_core.adapters.model import model_provider_for
 from minekin_core.adapters.public_craft_knowledge import PublicCraftKnowledge
 from minekin_core.adapters.public_recipe_archive import load_recipe_knowledge
 from minekin_core.adapters.sqlite.actor_history import recall_actor_history
+from minekin_core.adapters.sqlite.belief_history import read_actor_beliefs
 from minekin_core.adapters.sqlite.commitment_history import read_unfinished_commitments
 from minekin_core.adapters.sqlite.connection import connect_reader
 from minekin_core.adapters.sqlite.goal_history import recall_goal_history
@@ -98,6 +99,8 @@ from minekin_core.adapters.sqlite.session_history import read_last_session
 from minekin_core.adapters.sqlite.session_log import (
     AUTH_POLICY_FROZEN,
     AUTONOMOUS_RUN_HALTED,
+    BELIEF_RECORDED,
+    BELIEF_REJECTED,
     CLIENT_EXITED,
     COMMITMENT_CLOSED,
     COMMITMENT_RECORDED,
@@ -154,6 +157,7 @@ from minekin_core.cli.session_runtime import (
     supervise_session,
 )
 from minekin_core.domain.auth_policy import AuthPolicy
+from minekin_core.domain.belief import Belief, judge_belief_candidate
 from minekin_core.domain.commitment import (
     Commitment,
     CommitmentClose,
@@ -1108,6 +1112,21 @@ def _shown_commitment_ids(session_history: Mapping[str, object]) -> frozenset[st
     return frozenset(shown)
 
 
+def _sanitised_field_names(fields: Mapping[str, Any]) -> list[str]:
+    """The candidate's own field names, bounded and stripped of anything odd.
+
+    A refusal row carries names so a reader can tell which part of the schema the
+    answer missed. The names are remote text too, so control characters and
+    punctuation that could forge a line are removed rather than echoed.
+    """
+
+    keys: list[str] = []
+    for key in list(fields.keys())[:8]:
+        safe = "".join(ch for ch in key if ch.isalnum() or ch in "._-")[:32]
+        keys.append(safe if safe else "<unnamed>")
+    return sorted(keys)
+
+
 def _candidate_diagnostics(candidate: object) -> dict[str, object]:
     """Bounded numbers and sanitised field names about a refused candidate.
 
@@ -1122,15 +1141,32 @@ def _candidate_diagnostics(candidate: object) -> dict[str, object]:
     text = fields.get("text")
     due = fields.get("due")
     evidence = fields.get("evidence_ref")
-    keys: list[str] = []
-    for key in list(fields.keys())[:8]:
-        safe = "".join(ch for ch in key if ch.isalnum() or ch in "._-")[:32]
-        keys.append(safe if safe else "<unnamed>")
     return {
         "text_chars": len(text) if isinstance(text, str) else 0,
         "due_chars": len(due) if isinstance(due, str) else 0,
         "evidence_ref": evidence[:128] if isinstance(evidence, str) else "",
-        "keys": sorted(keys),
+        "keys": _sanitised_field_names(fields),
+    }
+
+
+def _belief_diagnostics(candidate: object) -> dict[str, object]:
+    """Bounded numbers and sanitised field names about a refused belief.
+
+    Same rule as the commitment row: the refusal says how long the subject and
+    statement were and which keys were sent, never the words themselves.
+    """
+
+    if not isinstance(candidate, Mapping):
+        return {"statement_chars": 0, "subject_chars": 0, "evidence_ref": "", "keys": []}
+    fields = cast("Mapping[str, Any]", candidate)
+    subject = fields.get("subject")
+    statement = fields.get("statement")
+    evidence = fields.get("evidence_ref")
+    return {
+        "statement_chars": len(statement) if isinstance(statement, str) else 0,
+        "subject_chars": len(subject) if isinstance(subject, str) else 0,
+        "evidence_ref": evidence[:128] if isinstance(evidence, str) else "",
+        "keys": _sanitised_field_names(fields),
     }
 
 
@@ -1206,6 +1242,46 @@ def _commitment_close_verdict(
     return (
         COMMITMENT_REJECTED,
         {"reason_code": judged, **_candidate_diagnostics(candidate)},
+        TrustClass.MODEL_SUGGESTED,
+    )
+
+
+def _belief_verdict(
+    candidate: object,
+    *,
+    observation_ref: str,
+    shown_actor_lines: Mapping[str, str],
+    shown_beliefs: Mapping[str, tuple[str, ...]],
+) -> tuple[str, dict[str, object], TrustClass]:
+    """One belief candidate in, one event to record out — accepted or refused by name.
+
+    A pure function of the candidate, the references the answer was shown, and
+    the matrix in `domain.belief`: the event type, payload and trust label of
+    every outcome are pinned by unit cells rather than argued from a live run.
+    Both outcomes are labelled `MODEL_SUGGESTED` — the words were remote text
+    even when this side accepted or refused them.
+    """
+
+    judged = judge_belief_candidate(
+        candidate,
+        shown_actor_lines=shown_actor_lines,
+        shown_beliefs=shown_beliefs,
+    )
+    if isinstance(judged, Belief):
+        return (
+            BELIEF_RECORDED,
+            {
+                "subject": judged.subject,
+                "statement": judged.statement,
+                "evidence_ref": judged.evidence_ref,
+                "observation_ref": observation_ref,
+                "supersedes_ref": judged.supersedes_ref,
+            },
+            TrustClass.MODEL_SUGGESTED,
+        )
+    return (
+        BELIEF_REJECTED,
+        {"reason_code": judged, **_belief_diagnostics(candidate)},
         TrustClass.MODEL_SUGGESTED,
     )
 
@@ -1388,6 +1464,7 @@ def mind_for_run(
             kin_id=kin_id,
         )
     actor_history: Callable[[str], dict[str, object]] | None = None
+    actor_beliefs: Callable[[str], dict[str, object]] | None = None
     if kin_dir is not None:
         # The account key's first reader: what one speaker said before, queried
         # exactly on the key and never by name — the memory contract's "改名不
@@ -1398,7 +1475,11 @@ def mind_for_run(
         def _actor_lookup(sender_id: str) -> dict[str, object]:
             return recall_actor_history(history_database, kin_id=kin_id, sender_id=sender_id)
 
+        def _belief_lookup(sender_id: str) -> dict[str, object]:
+            return read_actor_beliefs(history_database, kin_id=kin_id, sender_id=sender_id)
+
         actor_history = _actor_lookup
+        actor_beliefs = _belief_lookup
     return mind_for(
         model_provider_for(config, ledger=ledger, environ=environ),
         ledger,
@@ -1410,6 +1491,7 @@ def mind_for_run(
         policy=policy,
         craft_knowledge=craft_knowledge,
         actor_history=actor_history,
+        actor_beliefs=actor_beliefs,
         own_account_id=own_account_id,
     )
 
@@ -2204,6 +2286,19 @@ async def start_and_supervise(
                     step.intent.close_commitment,
                     observation_ref=step.intent.observation_ref,
                     session_history=mind.session_history,
+                )
+                await record(event_type, payload, source=EventSource.CORE, trust_class=trust)
+            if step.intent.belief is not None:
+                # Slice C's person judging site: the conclusion the honoured decision
+                # carried is judged against the chat lines and belief rows this offer
+                # showed, and recorded either way — an accepted conclusion, or a
+                # refusal by name. The references ride the intent, so the verdict is
+                # judged against the offer that produced it rather than a later ledger.
+                event_type, payload, trust = _belief_verdict(
+                    step.intent.belief,
+                    observation_ref=step.intent.observation_ref,
+                    shown_actor_lines=step.intent.belief_witnesses,
+                    shown_beliefs=step.intent.shown_beliefs,
                 )
                 await record(event_type, payload, source=EventSource.CORE, trust_class=trust)
             said = _said_record(step.intent, step.outcome)
