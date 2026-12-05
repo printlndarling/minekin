@@ -23,9 +23,12 @@ from minekin_core.application.ports.event_store import JsonValue, payload_digest
 from minekin_core.domain.errors import MinekinError
 from minekin_core.domain.events import EventSource, TrustClass
 
-#: How many ledger rows one recall may scan, and how many records one packet may
-#: carry. Bounded on purpose: a recall is a summary input, not a replay archive,
-#: and the accounts say what the bound left out.
+#: How many ledger rows that name this goal one recall may read, and how many
+#: records one packet may carry. A step names a goal by its product, by the goal
+#: it was taken under, or by the old goal label; rows that name none of these are
+#: not this goal's history and do not use up the window. SQLite may examine more
+#: rows than the bound to find them. A recall is a summary input, not a replay
+#: archive, and the accounts say what the bound left out.
 SCAN_LIMIT: int = 64
 RECORD_LIMIT: int = 8
 #: The longest reason a record may carry forward. A step's reason is free text,
@@ -65,6 +68,21 @@ def recall_goal_history(
     if not database.is_file():
         packet["status"] = "ledger_missing"
         return packet
+    # The query asks for the rows that name this goal instead of taking the
+    # newest steps and hoping; otherwise a run's unrelated steps fill the window
+    # and the goal's own history never reaches the reader.
+    predicate = (
+        "CASE WHEN json_valid(payload_json) THEN ("
+        "json_extract(payload_json,'$.product_id')=? "
+        "OR json_extract(payload_json,'$.goal_product_id')=?"
+    )
+    parameters: list[object] = [kin_id, exclude_run_id, SKILL_STEP_RECORDED, product_id, product_id]
+    label = _legacy_label(product_id)
+    if label:
+        predicate += " OR json_extract(payload_json,'$.goal')=?"
+        parameters.append(label)
+    predicate += ") END "
+    parameters.append(SCAN_LIMIT)
     try:
         connection = connect_reader(database)
         try:
@@ -72,8 +90,8 @@ def recall_goal_history(
                 "SELECT position,event_id,run_id,observed_at_utc,source,trust_class,"
                 "substr(payload_json,1,4097) AS payload_json,payload_hash "
                 "FROM event WHERE kin_id=? AND run_id<>? AND event_type=? "
-                "ORDER BY position DESC LIMIT ?",
-                (kin_id, exclude_run_id, SKILL_STEP_RECORDED, SCAN_LIMIT),
+                "AND " + predicate + "ORDER BY position DESC LIMIT ?",
+                parameters,
             ).fetchall()
         finally:
             connection.close()
@@ -175,26 +193,36 @@ def _record(row: sqlite3.Row) -> dict[str, object] | None:
     }
 
 
+def _legacy_label(product_id: str) -> str:
+    """The old goal label for this product, or "" when the label cannot name it.
+
+    The label dropped the namespace, so it can only answer for `minecraft` or
+    unnamed products; a modded product with the same short name would be a guess
+    about which product the old step was written for.
+    """
+
+    namespace, separator, short = product_id.rpartition(":")
+    if separator and namespace != "minecraft":
+        return ""
+    return f"hold_{short}"
+
+
 def _scopes_the_goal(decoded: dict[str, object], product_id: str) -> str | None:
     """Which recorded fact links one row to the asked-for goal, or None.
 
     Three facts can carry the link: the step made the goal's product, the step
     was taken under the goal the mind recorded explicitly, or, for rows written
     before that field existed, the goal label the mind wrote then
-    (`hold_<product>`). The label is honored for one product only, and only
-    when the asked product is vanilla or unnamed: the old label dropped the
-    namespace, so using it for `modded:wooden_pickaxe` would be a guess about
-    which product that old step was about. The record carries the answer so a
-    consumer can weigh a label differently from a product anchor.
+    (`hold_<product>`). The query already selected only rows that name one of
+    these; this check says which fact linked the row so a consumer can weigh a
+    label differently from a product anchor.
     """
 
     if decoded.get("anchor") == product_id:
         return "product"
     if decoded.get("goal_product_id") == product_id:
         return "goal_product"
-    namespace, separator, short = product_id.rpartition(":")
-    if separator and namespace != "minecraft":
-        return None
-    if decoded.get("goal") == f"hold_{short}":
+    label = _legacy_label(product_id)
+    if label and decoded.get("goal") == label:
         return "legacy_goal_label"
     return None

@@ -25,8 +25,12 @@ from minekin_core.application.ports.event_store import JsonValue, payload_digest
 from minekin_core.domain.errors import MinekinError
 from minekin_core.domain.events import EventSource, TrustClass
 
-#: How many ledger rows one recall may scan, and how many records one packet may
-#: carry. Bounded like the sibling retrievers: a decision input, not an archive.
+#: How many of one account's lines one recall may read, and how many records one
+#: packet may carry. The query returns only rows that already name this account,
+#: so a quiet speaker is not crowded out by other people's talk; the bound
+#: counts that account's lines, not every chat row in the ledger. SQLite may
+#: examine more rows than the bound to find them because the key lives inside
+#: the payload. A decision input, not an archive.
 SCAN_LIMIT: Final[int] = 64
 RECORD_LIMIT: Final[int] = 8
 #: The longest line a record carries forward; the writer caps at the same number,
@@ -79,8 +83,10 @@ def recall_actor_history(
                 "SELECT position,event_id,run_id,observed_at_utc,source,trust_class,"
                 "substr(payload_json,1,4097) AS payload_json,payload_hash "
                 "FROM event WHERE kin_id=? AND run_id<>? AND event_type=? "
+                "AND CASE WHEN json_valid(payload_json) "
+                "THEN json_extract(payload_json,'$.sender_id') END = ? "
                 "ORDER BY position DESC LIMIT ?",
-                (kin_id, exclude_run_id, PLAYER_CHAT_OBSERVED, SCAN_LIMIT),
+                (kin_id, exclude_run_id, PLAYER_CHAT_OBSERVED, sender_id, SCAN_LIMIT),
             ).fetchall()
         finally:
             connection.close()
@@ -96,6 +102,9 @@ def recall_actor_history(
             skipped += 1
             continue
         if decoded["sender_id"] != sender_id:
+            # SQLite reads the first of duplicate JSON keys and the decoder the
+            # last; the exact check keeps a crafted payload from being carried
+            # as this account's line.
             omitted += 1
             continue
         if len(records) >= limit:

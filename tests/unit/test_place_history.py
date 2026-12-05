@@ -156,6 +156,32 @@ def test_a_run_that_names_no_world_gets_no_coordinates_at_all(tmp_path: Path, cu
     assert packet["records"] == []
 
 
+def test_a_place_is_found_behind_steps_that_carry_no_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scan bound counts rows that carry a place, not every step.
+
+    A run spends most steps on actions whose reading has no block position.
+    When those steps are the newest rows, a global window never reaches the
+    older place-bearing steps it exists to find. The query asks for the fact
+    it needs instead of hoping it is among the newest rows.
+    """
+
+    from minekin_core.adapters.sqlite import place_history as module
+
+    monkeypatch.setattr(module, "SCAN_LIMIT", 3)
+    database = _database(tmp_path)
+    _world(database, "run-a")
+    _step(database, "run-a", {"x": 1, "y": 64, "z": 1})
+    for _index in range(5):
+        _step(database, "run-a", None, skill="turn_to")
+
+    packet = recall_place_history(database, kin_id="kin-one", current_server_profile_id=WORLD)
+
+    assert packet["status"] == "found"
+    assert _places(packet) == [{"x": 1, "y": 64, "z": 1}]
+
+
 def test_one_spot_is_one_place_and_the_bound_says_what_it_left_out(tmp_path: Path) -> None:
     database = _database(tmp_path)
     _world(database, "run-a")
@@ -187,6 +213,33 @@ def test_forged_corrupt_or_malformed_rows_are_skipped_and_counted(tmp_path: Path
     packet = recall_place_history(database, kin_id="kin-one", current_server_profile_id=WORLD)
     assert _places(packet) == [{"x": 1, "y": 64, "z": 1}]
     assert packet["skipped_unreadable"] == 7
+
+
+def test_a_payload_that_is_not_json_does_not_fail_the_whole_recall(tmp_path: Path) -> None:
+    """The query reads fields out of the payload, so it must not assume JSON.
+
+    A row whose text cannot be parsed is not evidence of a place. Asking SQLite
+    for a field in it is guarded, and the row is outside the candidate set: it
+    is not counted as unreadable either, because no claimed place failed to
+    decode.
+    """
+
+    database = _database(tmp_path)
+    _world(database, "run-a")
+    _step(database, "run-a", {"x": 1, "y": 64, "z": 1})
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO event(event_id,event_type,schema_version,kin_id,run_id,sequence,"
+            "correlation_id,monotonic_ns,observed_at_utc,source,trust_class,"
+            "payload_json,payload_hash) "
+            "VALUES ('event-not-json', ?, 1, 'kin-one', 'run-a', '1', 'test', 0, "
+            "'2026-10-03T00:00:00+00:00', 'CORE', 'CORE', '{not json', ?)",
+            (SKILL_STEP_RECORDED, "0" * 64),
+        )
+    packet = recall_place_history(database, kin_id="kin-one", current_server_profile_id=WORLD)
+    assert packet["status"] == "found"
+    assert _places(packet) == [{"x": 1, "y": 64, "z": 1}]
+    assert packet["skipped_unreadable"] == 0
 
 
 def test_the_current_run_and_other_kins_are_not_history(tmp_path: Path) -> None:

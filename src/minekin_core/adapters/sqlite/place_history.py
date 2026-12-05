@@ -38,9 +38,12 @@ from minekin_core.application.world_skills import MOVETO_MAX_COORDINATE
 from minekin_core.domain.errors import MinekinError
 from minekin_core.domain.events import EventSource, TrustClass
 
-#: How many ledger rows one recall may scan, and how many distinct places one
-#: packet may carry. A recall is a summary input, not a map: the accounts say what
-#: the bounds left out.
+#: How many ledger rows that carry a place one recall may read, and how many
+#: distinct places one packet may carry. Most steps of a run have no block
+#: position, so counting every step would let ordinary actions crowd the places
+#: out of the window; the query asks for rows whose `place` is an object. SQLite
+#: may examine more rows than the bound to find them. A recall is a summary
+#: input, not a map: the accounts say what the bounds left out.
 SCAN_LIMIT: int = 128
 RECORD_LIMIT: int = 6
 _REFERENCE = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -91,6 +94,8 @@ def recall_place_history(
                 "SELECT position,event_id,run_id,observed_at_utc,source,trust_class,"
                 "substr(payload_json,1,4097) AS payload_json,payload_hash "
                 "FROM event WHERE kin_id=? AND run_id<>? AND event_type=? "
+                "AND CASE WHEN json_valid(payload_json) "
+                "THEN json_type(payload_json,'$.place') END = 'object' "
                 "ORDER BY position DESC LIMIT ?",
                 (kin_id, exclude_run_id, SKILL_STEP_RECORDED, SCAN_LIMIT),
             ).fetchall()

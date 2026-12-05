@@ -124,7 +124,9 @@ def test_recall_returns_anchored_steps_newest_first_with_sources(tmp_path: Path)
     assert records[0]["reason"] == "PLAYER_DEAD"
     assert records[0]["source"] == "CORE"
     assert records[0]["trust_class"] == "CORE"
-    assert packet["records_omitted_within_scan"] == 1
+    # The stick's step names another goal, so the query does not return it; the
+    # omitted count is for rows that matched but did not fit the packet.
+    assert packet["records_omitted_within_scan"] == 0
 
 
 def test_the_anchor_scopes_the_goal_not_only_its_final_product(tmp_path: Path) -> None:
@@ -232,6 +234,54 @@ def test_recall_is_scoped_by_kin_and_excludes_the_current_run(tmp_path: Path) ->
 
     records = cast("list[dict[str, object]]", packet["records"])
     assert [record["run_id"] for record in records] == ["old-run"]
+
+
+def test_a_goal_step_is_found_behind_unrelated_steps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scan bound counts rows for this goal, not every step in the ledger."""
+
+    from minekin_core.adapters.sqlite import goal_history as module
+
+    monkeypatch.setattr(module, "SCAN_LIMIT", 3)
+    database = _database(tmp_path)
+    _step(database, position_hint=1, run_id="run-goal")
+    for index in range(5):
+        _step(
+            database,
+            position_hint=2 + index,
+            run_id=f"run-noise-{index}",
+            product_id="minecraft:stick",
+        )
+
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert packet["status"] == "found"
+    assert [record["run_id"] for record in records] == ["run-goal"]
+
+
+def test_a_payload_that_is_not_json_does_not_fail_the_whole_recall(tmp_path: Path) -> None:
+    """The query reads the goal's anchors out of the payload, so it must not
+    assume the text is JSON. A row that cannot be parsed names no goal; it is
+    outside the candidate set and is not counted as unreadable, because no
+    claimed anchor failed to decode."""
+
+    database = _database(tmp_path)
+    _step(database, position_hint=1, run_id="run-good")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO event(event_id,event_type,schema_version,kin_id,run_id,sequence,"
+            "correlation_id,monotonic_ns,observed_at_utc,source,trust_class,"
+            "payload_json,payload_hash) "
+            "VALUES ('event-not-json', ?, 1, 'kin-one', 'run-a', '1', 'test', 0, "
+            "'2026-10-03T00:00:00+00:00', 'CORE', 'CORE', '{not json', ?)",
+            (SKILL_STEP_RECORDED, "0" * 64),
+        )
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["run_id"] for record in records] == ["run-good"]
+    assert packet["skipped_unreadable"] == 0
 
 
 def test_the_record_bound_is_stated_and_never_silently_exceeded(tmp_path: Path) -> None:

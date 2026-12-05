@@ -90,6 +90,61 @@ def test_recall_returns_the_accounts_own_lines_newest_first(tmp_path: Path) -> N
     assert records[0]["trust_class"] == "PLAYER_CHAT"
 
 
+def test_a_quiet_actor_is_found_behind_other_peoples_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound counts this account's lines, not every chat line on the ledger.
+
+    A global recent window answers "what was said lately", not "what did this
+    account say lately": a quiet speaker falls out of the window as soon as
+    other people talk. The query now asks for the key it was given.
+    """
+
+    from minekin_core.adapters.sqlite import actor_history as module
+
+    monkeypatch.setattr(module, "SCAN_LIMIT", 3)
+    database = _database(tmp_path)
+    other_key = "11111111-2222-4333-8444-555555555555"
+    _chat(database, run_id="run-old", text="old line", tick=90)
+    for index in range(5):
+        _chat(
+            database,
+            run_id=f"run-noise-{index}",
+            sender="Bea",
+            sender_id=other_key,
+            text=f"noise {index}",
+            tick=100 + index,
+        )
+
+    packet = recall_actor_history(database, kin_id="kin-one", sender_id=KEY)
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert packet["status"] == "found"
+    assert [record["text"] for record in records] == ["old line"]
+
+
+def test_a_payload_that_is_not_json_does_not_fail_the_whole_recall(tmp_path: Path) -> None:
+    """The query reads the account key out of the payload, so it must not assume
+    the text is JSON. A row that cannot be parsed names no account; it is outside
+    the candidate set and is not counted as unreadable."""
+
+    database = _database(tmp_path)
+    _chat(database, run_id="run-good", text="keyed")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO event(event_id,event_type,schema_version,kin_id,run_id,sequence,"
+            "correlation_id,monotonic_ns,observed_at_utc,source,trust_class,"
+            "payload_json,payload_hash) "
+            "VALUES ('event-not-json', ?, 1, 'kin-one', 'run-a', '1', 'test', 0, "
+            "'2026-10-07T00:00:00+00:00', 'BRIDGE', 'PLAYER_CHAT', '{not json', ?)",
+            (PLAYER_CHAT_OBSERVED, "0" * 64),
+        )
+    packet = recall_actor_history(database, kin_id="kin-one", sender_id=KEY)
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["text"] for record in records] == ["keyed"]
+    assert packet["skipped_unreadable"] == 0
+
+
 def test_two_people_sharing_a_name_have_two_histories(tmp_path: Path) -> None:
     """The whole point of the key: same display name, different accounts, and a
     renamed account keeps its own history — names are never the join."""
