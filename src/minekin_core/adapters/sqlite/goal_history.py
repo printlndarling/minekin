@@ -88,13 +88,14 @@ def recall_goal_history(
         if decoded is None:
             skipped += 1
             continue
-        if not _scopes_the_goal(decoded, product_id):
+        association = _scopes_the_goal(decoded, product_id)
+        if association is None:
             omitted += 1
             continue
         if len(records) >= limit:
             omitted += 1
             continue
-        records.append(cast("dict[str, object]", decoded["record"]))
+        records.append({**cast("dict[str, object]", decoded["record"]), "association": association})
     packet["records"] = records
     packet["records_omitted_within_scan"] = omitted
     packet["skipped_unreadable"] = skipped
@@ -124,7 +125,10 @@ def _record(row: sqlite3.Row) -> dict[str, object] | None:
         payload = cast("dict[str, JsonValue]", value)
         if payload_digest(payload) != row["payload_hash"]:
             return None
-        anchor = payload.get("product_id")
+        # A step written before the product anchor existed has no key at all;
+        # that absence is a fact about the row, not damage to it. It stays
+        # readable and can still belong through the goal it recorded.
+        anchor = payload.get("product_id", "")
         if not isinstance(anchor, str) or len(anchor) > 128:
             return None
         scopes: dict[str, str] = {}
@@ -171,17 +175,26 @@ def _record(row: sqlite3.Row) -> dict[str, object] | None:
     }
 
 
-def _scopes_the_goal(decoded: dict[str, object], product_id: str) -> bool:
-    """Whether one decoded row is an episode of the asked-for goal.
+def _scopes_the_goal(decoded: dict[str, object], product_id: str) -> str | None:
+    """Which recorded fact links one row to the asked-for goal, or None.
 
-    Three ways a row can belong: it made the goal's product, it was taken under
-    the goal the mind recorded explicitly, or — for rows written before that
-    field existed — it carries the goal label the mind wrote then
-    (`hold_<product>`). The label is honored for exactly one product, so a
-    near-miss cannot borrow another goal's history.
+    Three facts can carry the link: the step made the goal's product, the step
+    was taken under the goal the mind recorded explicitly, or, for rows written
+    before that field existed, the goal label the mind wrote then
+    (`hold_<product>`). The label is honored for one product only, and only
+    when the asked product is vanilla or unnamed: the old label dropped the
+    namespace, so using it for `modded:wooden_pickaxe` would be a guess about
+    which product that old step was about. The record carries the answer so a
+    consumer can weigh a label differently from a product anchor.
     """
 
-    if decoded.get("anchor") == product_id or decoded.get("goal_product_id") == product_id:
-        return True
-    short = product_id.split(":", 1)[-1]
-    return decoded.get("goal") == f"hold_{short}"
+    if decoded.get("anchor") == product_id:
+        return "product"
+    if decoded.get("goal_product_id") == product_id:
+        return "goal_product"
+    namespace, separator, short = product_id.rpartition(":")
+    if separator and namespace != "minecraft":
+        return None
+    if decoded.get("goal") == f"hold_{short}":
+        return "legacy_goal_label"
+    return None

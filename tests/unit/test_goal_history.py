@@ -43,6 +43,7 @@ def _step(
     corrupt: bool = False,
     source: str = "CORE",
     trust_class: str = "CORE",
+    omit_product: bool = False,
 ) -> None:
     del position_hint
     payload: dict[str, JsonValue] = {
@@ -53,6 +54,10 @@ def _step(
         "goal_product_id": goal_product_id,
         "goal": goal,
     }
+    if omit_product:
+        # A step written before the product anchor existed has no key at all,
+        # not an empty one; the two are different facts on the ledger.
+        payload.pop("product_id")
     digest = "0" * 64 if corrupt else payload_digest(payload)
     with sqlite3.connect(database) as connection:
         connection.execute(
@@ -242,6 +247,84 @@ def test_the_record_bound_is_stated_and_never_silently_exceeded(tmp_path: Path) 
     assert len(records) == RECORD_LIMIT
     assert packet["records_omitted_within_scan"] == 3
     assert packet["scan_limit"] == SCAN_LIMIT
+
+
+def test_a_legacy_row_without_a_product_anchor_still_matches_its_goal_label(
+    tmp_path: Path,
+) -> None:
+    """The rows this path exists for have no `product_id` key at all.
+
+    A step written before the product field was added cannot carry it. The
+    reader used to treat that absence as an unreadable row, so the legacy path
+    it documents could never see the very rows it was written for. The label is
+    still evidence of the goal the mind wrote, and the record says which fact
+    linked it so a later consumer can weigh that differently from a product
+    field.
+    """
+
+    database = _database(tmp_path)
+    _step(
+        database,
+        position_hint=1,
+        run_id="run-legacy",
+        product_id="",
+        goal="hold_wooden_pickaxe",
+        omit_product=True,
+    )
+
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["run_id"] for record in records] == ["run-legacy"]
+    assert records[0]["association"] == "legacy_goal_label"
+    assert records[0]["product_id"] == ""
+    assert packet["skipped_unreadable"] == 0
+
+
+def test_a_legacy_label_is_not_borrowed_across_namespaces(tmp_path: Path) -> None:
+    """The old label dropped the namespace, so it cannot answer for a modded one.
+
+    `hold_wooden_pickaxe` was written when the mind named vanilla products only.
+    Matching it for `modded:wooden_pickaxe` would be a guess about which product
+    the old step was about; the recall refuses the guess and says no hit.
+    """
+
+    database = _database(tmp_path)
+    _step(
+        database,
+        position_hint=1,
+        run_id="run-legacy",
+        product_id="",
+        goal="hold_wooden_pickaxe",
+        omit_product=True,
+    )
+
+    vanilla = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+    modded = recall_goal_history(database, kin_id="kin-one", product_id="modded:wooden_pickaxe")
+
+    assert [record["run_id"] for record in cast("list[dict[str, object]]", vanilla["records"])] == [
+        "run-legacy"
+    ]
+    assert modded["records"] == []
+    assert modded["status"] == "not_retrieved"
+
+
+def test_each_record_says_which_fact_linked_it_to_the_goal(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    _step(database, position_hint=1, run_id="made-the-product")
+    _step(
+        database,
+        position_hint=2,
+        run_id="taken-under-the-goal",
+        product_id="minecraft:oak_planks",
+        goal_product_id="minecraft:wooden_pickaxe",
+    )
+
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["association"] for record in records] == ["goal_product", "product"]
+    assert [record["run_id"] for record in records] == ["taken-under-the-goal", "made-the-product"]
 
 
 def test_a_reason_past_the_bound_is_carried_clipped(tmp_path: Path) -> None:
