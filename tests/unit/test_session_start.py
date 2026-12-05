@@ -26,7 +26,10 @@ from minekin_core.cli.session import (
     session_overlay_path,
     start_session,
 )
-from minekin_core.config import USERNAME_VARIABLE
+from minekin_core.config import (
+    BRIDGE_NON_AUTHORITATIVE_FIRST_SNAPSHOT_VARIABLE,
+    USERNAME_VARIABLE,
+)
 from minekin_core.domain.errors import ErrorCategory, ExitCode, MinekinError
 from minekin_core.domain.ids import KinId
 from minekin_core.domain.offline_identity import offline_player_uuid
@@ -250,6 +253,11 @@ def test_the_cli_lends_the_client_the_hosts_display_and_not_the_whole_environmen
     monkeypatch.setenv(USERNAME_VARIABLE, "Kin")
     monkeypatch.setenv("MINEKIN_JAVA", str(java))
     monkeypatch.setenv("DISPLAY", ":99")
+    # The display's credential is the other half of the same forwarded fact.
+    # Set it here so the expected environment does not depend on what the
+    # machine running the suite happens to have exported.
+    monkeypatch.setenv("XAUTHORITY", "/run/user/1000/xauth-kin")
+    monkeypatch.delenv(BRIDGE_NON_AUTHORITATIVE_FIRST_SNAPSHOT_VARIABLE, raising=False)
     monkeypatch.setenv("LD_PRELOAD", "/host/evil.so")
     captured: dict[str, object] = {}
 
@@ -267,7 +275,10 @@ def test_the_cli_lends_the_client_the_hosts_display_and_not_the_whole_environmen
             stderr=io.StringIO(),
         )
 
-    assert captured["forward_environment"] == {"DISPLAY": ":99"}
+    assert captured["forward_environment"] == {
+        "DISPLAY": ":99",
+        "XAUTHORITY": "/run/user/1000/xauth-kin",
+    }
 
 
 def test_the_cli_refuses_a_session_when_no_kin_exists(
