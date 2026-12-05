@@ -7,7 +7,7 @@
  * unimplemented surface is a named row on the 数据源与缺口 page, not a tab that renders a stub.
  */
 
-export type PageId = "overview" | "task" | "timeline" | "alerts" | "config" | "server" | "identity" | "session" | "recipes" | "data";
+export type PageId = "overview" | "task" | "timeline" | "memory" | "alerts" | "config" | "server" | "identity" | "session" | "recipes" | "data";
 
 export interface NavItem {
   readonly id: PageId;
@@ -36,6 +36,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: "过程",
     items: [
       { id: "timeline", label: "时间线", hint: "Core 与 Bridge 的台账行" },
+      { id: "memory", label: "记忆 · 承诺与信念", hint: "Kin 记下的承诺与对人物的结论，是历史读数，不是当前事实或许可（纯读）" },
       { id: "alerts", label: "告警", hint: "有源为空与无告警源是两件事" },
     ],
   },

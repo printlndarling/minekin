@@ -582,3 +582,85 @@ export interface RecipeCoverageInfo {
   readonly observedAt: string;
   readonly staleAfterMs: number;
 }
+
+/**
+ * The memory read model of `gateway/memory_read.py::memory_read`: the two kinds of
+ * materialized memory the Kin carries between sessions — unfinished commitments (slice B)
+ * and the Kin's conclusions about each account (slice C) — projected by deterministic
+ * ledger readers. Neither packet is a summary or a retelling; each carries every row the
+ * reader carried, the references that row cites, and the counts of what the reader's own
+ * bound left out or skipped.
+ *
+ * Two honesty properties are enforced at the seam rather than trusted from the server.
+ * Every packet must say `historical` and keep the reading rule it was written under: a
+ * remembered intention is not a current fact and must be revalidated, and a belief is the
+ * Kin's own past judgment, never player testimony, a world fact or permission. And a row
+ * may carry only the judging writer's labels (`CORE` source, `CORE`/`MODEL_SUGGESTED`
+ * trust) — a byte that would promote player chat or another writer into memory is a
+ * contract mismatch. Like the goal read this surface is a pure GET with no write partner;
+ * the payload carries no `csrfToken`.
+ */
+export const MEMORY_SCHEMA_VERSION = "kin-dashboard-memory/1.0.0";
+
+/** What a reader could answer: rows found, an empty ledger, or the named reason it could not read. */
+export type MemoryPacketStatus = "found" | "not_retrieved" | "ledger_missing" | "ledger_unavailable";
+
+/** The rule printed beside a packet so a panel cannot re-read a row as something stronger. */
+export type MemoryReadingRule = "remembered_intent_revalidate" | "kin_conclusion_not_world_fact";
+
+/** The only trust labels a memory row may carry: Core's own, or the label on an accepted model suggestion. */
+export type MemoryTrustClass = "CORE" | "MODEL_SUGGESTED";
+
+interface MemoryRecordBase {
+  readonly eventId: string;
+  readonly eventPosition: number;
+  readonly runId: string | null;
+  readonly observedAtUtc: string;
+  readonly source: "CORE";
+  readonly trustClass: MemoryTrustClass;
+  readonly evidenceRef: string;
+  readonly observationRef: string;
+}
+
+/** One remembered intention, with its optional due hint and the row it cites. */
+export interface CommitmentRecord extends MemoryRecordBase {
+  readonly text: string;
+  readonly due: string;
+}
+
+/** One account's current conclusion, with the chat line it was drawn from. */
+export interface BeliefRecord extends MemoryRecordBase {
+  readonly subject: string;
+  readonly statement: string;
+}
+
+export interface CommitmentMemory {
+  readonly retrieverVersion: "commitments-v2";
+  readonly status: MemoryPacketStatus;
+  readonly freshness: "historical";
+  readonly readingRule: "remembered_intent_revalidate";
+  readonly scanLimit: number;
+  readonly recordLimit: number;
+  readonly recordsOmittedWithinScan: number;
+  readonly skippedUnreadable: number;
+  readonly records: readonly CommitmentRecord[];
+}
+
+export interface BeliefMemory {
+  readonly retrieverVersion: "beliefs-overview-v1";
+  readonly status: MemoryPacketStatus;
+  readonly freshness: "historical";
+  readonly readingRule: "kin_conclusion_not_world_fact";
+  readonly scanLimit: number;
+  readonly recordLimit: number;
+  readonly recordsOmittedWithinScan: number;
+  readonly skippedUnreadable: number;
+  readonly records: readonly BeliefRecord[];
+}
+
+export interface MemoryInfo {
+  readonly commitments: CommitmentMemory;
+  readonly beliefs: BeliefMemory;
+  readonly observedAt: string;
+  readonly staleAfterMs: number;
+}

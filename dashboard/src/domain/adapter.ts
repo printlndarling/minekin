@@ -9,6 +9,7 @@ import type {
   GoalInfo,
   IdentityInfo,
   KinSnapshot,
+  MemoryInfo,
   RenameRequest,
   RenameResult,
   RecipeCoverageInfo,
@@ -138,6 +139,14 @@ export interface KinReadAdapter {
    * a `true` byte is a contract mismatch, since a finite curated fallback must never read as universal.
    */
   recipe(signal?: AbortSignal): Promise<ReadResult<RecipeCoverageInfo>>;
+  /**
+   * The two materialized memories `gateway/memory_read.py` projects: unfinished commitments and
+   * the Kin's conclusions about each account. Each packet keeps its own status, reading rule and
+   * omission counts — memory is historical and revisable, not current fact and not permission —
+   * and rows carry only Core's judging labels. This is a pure READ with no write partner, so it
+   * hands out no token; memory is written by the judging sites in Core, never from the UI.
+   */
+  memory(signal?: AbortSignal): Promise<ReadResult<MemoryInfo>>;
 }
 
 /**

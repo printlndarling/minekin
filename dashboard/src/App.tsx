@@ -13,6 +13,7 @@ import { SessionControlPanel } from "./panels/SessionControlPanel";
 import { SessionStartPanel } from "./panels/SessionStartPanel";
 import { GoalPanel } from "./panels/GoalPanel";
 import { RecipeCoveragePanel } from "./panels/RecipeCoveragePanel";
+import { MemoryPanel } from "./panels/MemoryPanel";
 import { AlertsPanel } from "./panels/AlertsPanel";
 import { CapabilityPanel } from "./panels/CapabilityPanel";
 import { OverviewPanel } from "./panels/OverviewPanel";
@@ -22,12 +23,13 @@ import { TimelinePanel } from "./panels/TimelinePanel";
 import { ContextBar } from "./components/ContextBar";
 import { NAV_GROUPS, pageLabel, type PageId } from "./shell/navigation";
 import { useHashRoute } from "./shell/useHashRoute";
-import { IDENTITY_ENDPOINTS, READ_ENDPOINTS, CONFIG_ENDPOINTS, SESSION_ENDPOINTS, GOAL_ENDPOINTS, RECIPE_ENDPOINTS } from "./adapters/gatewayAdapter";
+import { IDENTITY_ENDPOINTS, READ_ENDPOINTS, CONFIG_ENDPOINTS, SESSION_ENDPOINTS, GOAL_ENDPOINTS, RECIPE_ENDPOINTS, MEMORY_ENDPOINTS } from "./adapters/gatewayAdapter";
 import { useIdentityRead } from "./hooks/useIdentityController";
 import { useConfigRead } from "./hooks/useConfigController";
 import { useSessionRead } from "./hooks/useSessionController";
 import { useGoalRead } from "./hooks/useGoalController";
 import { useRecipeCoverageRead } from "./hooks/useRecipeCoverageController";
+import { useMemoryRead } from "./hooks/useMemoryController";
 import { readStatusOf, type ReadStatus } from "./shell/readStatus";
 import styles from "./App.module.css";
 
@@ -77,6 +79,7 @@ function Dashboard({
   const sessionRead = useSessionRead(adapter);
   const goalRead = useGoalRead(adapter);
   const recipeRead = useRecipeCoverageRead(adapter);
+  const memoryRead = useMemoryRead(adapter);
   const sessionProgress = useMemo(() => deriveSessionProgress(timelineRead.items), [timelineRead.items]);
 
   const snapshotStatus = readStatusOf(
@@ -90,11 +93,13 @@ function Dashboard({
   const sessionStatus = readStatusOf(sessionRead, { nowMs });
   const goalStatus = readStatusOf(goalRead, { nowMs });
   const recipeStatus = readStatusOf(recipeRead, { nowMs });
+  const memoryStatus = readStatusOf(memoryRead, { nowMs });
 
   const statusFor: Record<PageId, ReadStatus> = {
     overview: snapshotStatus,
     task: goalStatus,
     timeline: timelineStatus,
+    memory: memoryStatus,
     alerts: alertsStatus,
     config: configStatus,
     server: readStatusOf(serverRead, { nowMs }),
@@ -190,6 +195,7 @@ function Dashboard({
           ) : null}
           {page === "task" ? <GoalPanel adapter={adapter} nowMs={nowMs} /> : null}
           {page === "recipes" ? <RecipeCoveragePanel adapter={adapter} nowMs={nowMs} /> : null}
+          {page === "memory" ? <MemoryPanel adapter={adapter} nowMs={nowMs} /> : null}
           {page === "timeline" ? (
             <TimelinePanel items={timelineRead.items} isLoading={timelineRead.isLoading} failure={timelineRead.failure} />
           ) : null}
@@ -215,6 +221,7 @@ function Dashboard({
                 { label: "会话读数", path: SESSION_ENDPOINTS.session, status: sessionStatus },
                 { label: "目标读数", path: GOAL_ENDPOINTS.goal, status: goalStatus },
                 { label: "配方覆盖读数", path: RECIPE_ENDPOINTS.recipe, status: recipeStatus },
+                { label: "记忆读数", path: MEMORY_ENDPOINTS.memory, status: memoryStatus },
               ]}
             />
           ) : null}

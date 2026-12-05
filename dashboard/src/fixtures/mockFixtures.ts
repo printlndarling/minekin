@@ -825,3 +825,72 @@ export function buildMockRecipeCoverage(scenario: MockScenarioId, nowMs: number)
     recipes,
   };
 }
+
+export function buildMockMemory(nowMs: number): Record<string, unknown> {
+  const observed = iso(nowMs);
+  return {
+    schemaVersion: "kin-dashboard-memory/1.0.0",
+    observedAt: observed,
+    staleAfterMs: 8_000,
+    commitments: {
+      retriever_version: "commitments-v2",
+      status: "found",
+      freshness: "historical",
+      reading_rule: "remembered_intent_revalidate",
+      scan_limit: 64,
+      record_limit: 8,
+      records_omitted_within_scan: 0,
+      skipped_unreadable: 0,
+      records: [
+        {
+          event_id: "event-commitment-mock-1",
+          event_position: 41,
+          run_id: "run-mock",
+          observed_at_utc: observed,
+          source: "CORE",
+          trust_class: "MODEL_SUGGESTED",
+          text: "把一叠橡木板带给 Alex",
+          due: "下次见面",
+          evidence_ref: "event-line-mock-1",
+          observation_ref: "tick=650;generation=3",
+        },
+      ],
+    },
+    beliefs: {
+      retriever_version: "beliefs-overview-v1",
+      status: "found",
+      freshness: "historical",
+      reading_rule: "kin_conclusion_not_world_fact",
+      scan_limit: 64,
+      record_limit: 8,
+      records_omitted_within_scan: 0,
+      skipped_unreadable: 0,
+      records: [
+        {
+          event_id: "event-belief-mock-alex",
+          event_position: 42,
+          run_id: "run-mock",
+          observed_at_utc: observed,
+          source: "CORE",
+          trust_class: "MODEL_SUGGESTED",
+          subject: "key-alex",
+          statement: "Alex 说话算话",
+          evidence_ref: "event-line-mock-1",
+          observation_ref: "tick=650;generation=3",
+        },
+        {
+          event_id: "event-belief-mock-bo",
+          event_position: 43,
+          run_id: "run-mock",
+          observed_at_utc: observed,
+          source: "CORE",
+          trust_class: "MODEL_SUGGESTED",
+          subject: "key-bo",
+          statement: "Bo 只在有好处时出现",
+          evidence_ref: "event-line-mock-3",
+          observation_ref: "tick=651;generation=3",
+        },
+      ],
+    },
+  };
+}

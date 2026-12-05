@@ -21,6 +21,7 @@ import {
   type IdentityInfo,
   type IdentityViewSnapshot,
   type KinSnapshot,
+  type MemoryInfo,
   type RenameRequest,
   type RenameResult,
   type RecipeCoverageInfo,
@@ -36,6 +37,7 @@ import {
   buildMockConfig,
   buildMockGoal,
   buildMockIdentity,
+  buildMockMemory,
   buildMockRecipeCoverage,
   buildMockSession,
   buildMockStopReport,
@@ -54,6 +56,7 @@ import {
   decodeConfigSavePayload,
   decodeGoalPayload,
   decodeIdentityPayload,
+  decodeMemoryPayload,
   decodeRecipeCoveragePayload,
   decodeRenamePayload,
   decodeSessionPayload,
@@ -440,6 +443,22 @@ export function createMockAdapter(scenario: MockScenarioId, latencyMs: number): 
         return fail("contract_mismatch", `模拟配方覆盖与自身解码器不匹配：${decoded.issues.slice(0, 6).join("；")}`);
       }
       return ok(decoded.coverage, "mock", `mock://scenario/${scenario}/recipe`);
+    },
+    async memory(signal?: AbortSignal): Promise<ReadResult<MemoryInfo>> {
+      await settle();
+      if (signal?.aborted === true) {
+        return fail("cancelled", "读取已取消。");
+      }
+      if (scenario === "read_failed") {
+        return fail("disconnected", "模拟场景：记忆读取失败。");
+      }
+      // The same decoder the gateway path uses; a fixture carrying a current-fact rule or a
+      // foreign trust label would surface as `contract_mismatch`, not as a plausible panel.
+      const decoded = decodeMemoryPayload(buildMockMemory(Date.now()));
+      if (!decoded.ok) {
+        return fail("contract_mismatch", `模拟记忆与自身解码器不匹配：${decoded.issues.slice(0, 6).join("；")}`);
+      }
+      return ok(decoded.memory, "mock", `mock://scenario/${scenario}/memory`);
     },
   };
 }

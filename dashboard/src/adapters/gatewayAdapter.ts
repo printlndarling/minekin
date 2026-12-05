@@ -2,6 +2,7 @@ import {
   CONFIG_SCHEMA_VERSION,
   GOAL_SCHEMA_VERSION,
   IDENTITY_SCHEMA_VERSION,
+  MEMORY_SCHEMA_VERSION,
   RECIPE_SCHEMA_VERSION,
   SESSION_SCHEMA_VERSION,
   SNAPSHOT_SCHEMA_VERSION,
@@ -27,7 +28,14 @@ import {
   type GoalPlanMaterial,
   type GoalPlanStep,
   type Heartbeat,
+  type BeliefMemory,
+  type BeliefRecord,
+  type CommitmentMemory,
+  type CommitmentRecord,
   type IdentityInfo,
+  type MemoryInfo,
+  type MemoryPacketStatus,
+  type MemoryTrustClass,
   type SavedPersona,
   type SkillExperience,
   type IdentityViewSnapshot,
@@ -165,6 +173,17 @@ export const GOAL_ENDPOINTS = {
  */
 export const RECIPE_ENDPOINTS = {
   recipe: "/api/v1/dashboard/recipe-coverage",
+} as const;
+
+/**
+ * The memory surface `gateway/memory_read.py` opens: one GET that answers both materialized
+ * memories at once — unfinished commitments and the Kin's conclusions about each account —
+ * so the 记忆 page can show what the Kin carries between sessions without a retelling. It is
+ * a READ with no write partner (the judging sites in Core are the only writers), so the
+ * payload carries no `csrfToken` at all.
+ */
+export const MEMORY_ENDPOINTS = {
+  memory: "/api/v1/dashboard/memory",
 } as const;
 
 /** The header `gateway/identity.py` requires the rename to echo the identity-GET token back in. */
@@ -1482,6 +1501,380 @@ export function decodeRecipeCoveragePayload(raw: unknown): RecipeDecode {
   };
 }
 
+const MEMORY_STATUSES: readonly MemoryPacketStatus[] = [
+  "found",
+  "not_retrieved",
+  "ledger_missing",
+  "ledger_unavailable",
+];
+const MEMORY_TRUST_CLASSES: readonly MemoryTrustClass[] = ["CORE", "MODEL_SUGGESTED"];
+
+//: The exact key sets the two readers emit. A row carrying anything else is a mismatch:
+//: memory is not a place where another meaning (a permission, a preference, a world fact)
+//: may ride along under a name this panel would render as the Kin's own record.
+const COMMITMENT_KEYS = [
+  "event_id",
+  "event_position",
+  "run_id",
+  "observed_at_utc",
+  "source",
+  "trust_class",
+  "text",
+  "due",
+  "evidence_ref",
+  "observation_ref",
+] as const;
+const BELIEF_KEYS = [
+  "event_id",
+  "event_position",
+  "run_id",
+  "observed_at_utc",
+  "source",
+  "trust_class",
+  "subject",
+  "statement",
+  "evidence_ref",
+  "observation_ref",
+] as const;
+
+interface MemoryRecordBase {
+  readonly eventId: string;
+  readonly eventPosition: number;
+  readonly runId: string | null;
+  readonly observedAtUtc: string;
+  readonly source: "CORE";
+  readonly trustClass: MemoryTrustClass;
+  readonly evidenceRef: string;
+  readonly observationRef: string;
+}
+
+function memoryReference(value: unknown, path: string, issues: string[], allowEmpty: boolean): string | null {
+  const text = asString(value);
+  if (text === null || text.length > 128 || (!allowEmpty && text === "")) {
+    issues.push(`${path}: 引用缺失、超长或不被允许为空`);
+    return null;
+  }
+  return text;
+}
+
+/**
+ * The fields both memory rows share: the ledger position and time, and the writer labels
+ * that decide whether the row may be shown as the Kin's own record at all. `source` must be
+ * Core, and `trust_class` must be one of the two labels the judging site writes — a row that
+ * says `BRIDGE` or `PLAYER_CHAT` is refused whole, never relabeled.
+ */
+function parseMemoryRecordBase(
+  rec: Record<string, unknown>,
+  path: string,
+  issues: string[],
+): MemoryRecordBase | null {
+  const eventId = asString(rec.event_id);
+  if (eventId === null || eventId === "" || eventId.length > 128) {
+    issues.push(`${path}.event_id: 缺失、为空或超长`);
+  }
+  const eventPosition = asInteger(rec.event_position);
+  if (eventPosition === null || eventPosition < 1) {
+    issues.push(`${path}.event_position: 缺失或不是正整数`);
+  }
+  const runId = asNullableString(rec.run_id);
+  if (runId === undefined || (runId !== null && runId.length > 128)) {
+    issues.push(`${path}.run_id: 缺失、类型不符或超长`);
+  }
+  const observedAtUtc = asString(rec.observed_at_utc);
+  if (
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc)
+  ) {
+    issues.push(`${path}.observed_at_utc: 缺失或不是带时区的时刻`);
+  }
+  if (rec.source !== "CORE") {
+    issues.push(`${path}.source: 记忆的写者必须是 CORE`);
+  }
+  const trustClass = oneOf(rec.trust_class, MEMORY_TRUST_CLASSES);
+  if (trustClass === null) {
+    issues.push(`${path}.trust_class: 只允许 CORE 或 MODEL_SUGGESTED`);
+  }
+  const evidenceRef = memoryReference(rec.evidence_ref, `${path}.evidence_ref`, issues, false);
+  const observationRef = memoryReference(rec.observation_ref, `${path}.observation_ref`, issues, true);
+  if (
+    eventId === null ||
+    eventId === "" ||
+    eventId.length > 128 ||
+    eventPosition === null ||
+    eventPosition < 1 ||
+    runId === undefined ||
+    (runId !== null && runId.length > 128) ||
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc) ||
+    rec.source !== "CORE" ||
+    trustClass === null ||
+    evidenceRef === null ||
+    observationRef === null
+  ) {
+    return null;
+  }
+  return {
+    eventId,
+    eventPosition,
+    runId,
+    observedAtUtc,
+    source: "CORE",
+    trustClass,
+    evidenceRef,
+    observationRef,
+  };
+}
+
+function memoryRow(
+  raw: unknown,
+  path: string,
+  issues: string[],
+  keys: readonly string[],
+): Record<string, unknown> | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望记忆行对象`);
+    return null;
+  }
+  if (Object.keys(rec).length !== keys.length || keys.some((key) => !(key in rec))) {
+    issues.push(`${path}: 字段集合与记忆行不符`);
+    return null;
+  }
+  return rec;
+}
+
+function parseCommitmentRow(raw: unknown, path: string, issues: string[]): CommitmentRecord | null {
+  const rec = memoryRow(raw, path, issues, COMMITMENT_KEYS);
+  if (rec === null) return null;
+  const base = parseMemoryRecordBase(rec, path, issues);
+  const text = asString(rec.text);
+  if (text === null || text === "") {
+    issues.push(`${path}.text: 缺失或为空`);
+  }
+  const due = asString(rec.due);
+  if (due === null) {
+    issues.push(`${path}.due: 缺失或非字符串`);
+  }
+  if (base === null || text === null || text === "" || due === null) return null;
+  return { ...base, text, due };
+}
+
+function parseBeliefRow(raw: unknown, path: string, issues: string[]): BeliefRecord | null {
+  const rec = memoryRow(raw, path, issues, BELIEF_KEYS);
+  if (rec === null) return null;
+  const base = parseMemoryRecordBase(rec, path, issues);
+  const subject = asString(rec.subject);
+  if (subject === null || subject === "") {
+    issues.push(`${path}.subject: 缺失或为空`);
+  }
+  const statement = asString(rec.statement);
+  if (statement === null || statement === "") {
+    issues.push(`${path}.statement: 缺失或为空`);
+  }
+  if (base === null || subject === null || subject === "" || statement === null || statement === "") {
+    return null;
+  }
+  return { ...base, subject, statement };
+}
+
+interface MemoryPacketScalars {
+  readonly status: MemoryPacketStatus;
+  readonly scanLimit: number;
+  readonly recordLimit: number;
+  readonly recordsOmittedWithinScan: number;
+  readonly skippedUnreadable: number;
+}
+
+/**
+ * The scalars every memory packet carries, and the invariant that makes its bound honest:
+ * the packet may not carry more rows than the `record_limit` it declares, and a status other
+ * than `found` may not carry rows at all. A `found` packet with no rows is equally
+ * contradictory — the readers only say `found` when they carried something.
+ */
+function parseMemoryPacketScalars(
+  rec: Record<string, unknown>,
+  path: string,
+  issues: string[],
+  rows: readonly unknown[],
+): MemoryPacketScalars | null {
+  const status = oneOf(rec.status, MEMORY_STATUSES);
+  if (status === null) {
+    issues.push(`${path}.status: 未知取值`);
+  }
+  const scanLimit = asInteger(rec.scan_limit);
+  if (scanLimit === null || scanLimit < 1) {
+    issues.push(`${path}.scan_limit: 缺失或不是正整数`);
+  }
+  const recordLimit = asInteger(rec.record_limit);
+  if (recordLimit === null || recordLimit < 1) {
+    issues.push(`${path}.record_limit: 缺失或不是正整数`);
+  }
+  const recordsOmittedWithinScan = asInteger(rec.records_omitted_within_scan);
+  if (recordsOmittedWithinScan === null || recordsOmittedWithinScan < 0) {
+    issues.push(`${path}.records_omitted_within_scan: 缺失或为负`);
+  }
+  const skippedUnreadable = asInteger(rec.skipped_unreadable);
+  if (skippedUnreadable === null || skippedUnreadable < 0) {
+    issues.push(`${path}.skipped_unreadable: 缺失或为负`);
+  }
+  if (recordLimit !== null && rows.length > recordLimit) {
+    issues.push(`${path}.record_limit: 携带的行数超过自己声明的上限`);
+  }
+  if (status !== null && status !== "found" && rows.length > 0) {
+    issues.push(`${path}.records: 非 found 状态不得携带记忆行`);
+  }
+  if (status === "found" && rows.length === 0) {
+    issues.push(`${path}.records: found 状态必须携带记忆行`);
+  }
+  if (
+    status === null ||
+    scanLimit === null ||
+    scanLimit < 1 ||
+    recordLimit === null ||
+    recordLimit < 1 ||
+    recordsOmittedWithinScan === null ||
+    recordsOmittedWithinScan < 0 ||
+    skippedUnreadable === null ||
+    skippedUnreadable < 0 ||
+    (recordLimit !== null && rows.length > recordLimit) ||
+    (status !== null && status !== "found" && rows.length > 0) ||
+    (status === "found" && rows.length === 0)
+  ) {
+    return null;
+  }
+  return { status, scanLimit, recordLimit, recordsOmittedWithinScan, skippedUnreadable };
+}
+
+function parseCommitmentPacket(raw: unknown, path: string, issues: string[]): CommitmentMemory | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望承诺包对象`);
+    return null;
+  }
+  if (rec.retriever_version !== "commitments-v2") {
+    issues.push(`${path}.retriever_version: 期望 commitments-v2`);
+  }
+  if (rec.freshness !== "historical") {
+    issues.push(`${path}.freshness: 回忆必须是 historical，不是当前事实`);
+  }
+  if (rec.reading_rule !== "remembered_intent_revalidate") {
+    issues.push(`${path}.reading_rule: 期望 remembered_intent_revalidate`);
+  }
+  const rawRecords = rec.records;
+  if (!Array.isArray(rawRecords)) {
+    issues.push(`${path}.records: 期望记忆行数组`);
+    return null;
+  }
+  const records: CommitmentRecord[] = [];
+  for (const [index, item] of rawRecords.entries()) {
+    const row = parseCommitmentRow(item, `${path}.records[${index}]`, issues);
+    if (row === null) return null;
+    records.push(row);
+  }
+  const scalars = parseMemoryPacketScalars(rec, path, issues, rawRecords);
+  if (
+    scalars === null ||
+    rec.retriever_version !== "commitments-v2" ||
+    rec.freshness !== "historical" ||
+    rec.reading_rule !== "remembered_intent_revalidate"
+  ) {
+    return null;
+  }
+  return {
+    retrieverVersion: "commitments-v2",
+    status: scalars.status,
+    freshness: "historical",
+    readingRule: "remembered_intent_revalidate",
+    scanLimit: scalars.scanLimit,
+    recordLimit: scalars.recordLimit,
+    recordsOmittedWithinScan: scalars.recordsOmittedWithinScan,
+    skippedUnreadable: scalars.skippedUnreadable,
+    records,
+  };
+}
+
+function parseBeliefPacket(raw: unknown, path: string, issues: string[]): BeliefMemory | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望信念包对象`);
+    return null;
+  }
+  if (rec.retriever_version !== "beliefs-overview-v1") {
+    issues.push(`${path}.retriever_version: 期望 beliefs-overview-v1`);
+  }
+  if (rec.freshness !== "historical") {
+    issues.push(`${path}.freshness: 回忆必须是 historical，不是当前事实`);
+  }
+  if (rec.reading_rule !== "kin_conclusion_not_world_fact") {
+    issues.push(`${path}.reading_rule: 期望 kin_conclusion_not_world_fact`);
+  }
+  const rawRecords = rec.records;
+  if (!Array.isArray(rawRecords)) {
+    issues.push(`${path}.records: 期望记忆行数组`);
+    return null;
+  }
+  const records: BeliefRecord[] = [];
+  for (const [index, item] of rawRecords.entries()) {
+    const row = parseBeliefRow(item, `${path}.records[${index}]`, issues);
+    if (row === null) return null;
+    records.push(row);
+  }
+  const scalars = parseMemoryPacketScalars(rec, path, issues, rawRecords);
+  if (
+    scalars === null ||
+    rec.retriever_version !== "beliefs-overview-v1" ||
+    rec.freshness !== "historical" ||
+    rec.reading_rule !== "kin_conclusion_not_world_fact"
+  ) {
+    return null;
+  }
+  return {
+    retrieverVersion: "beliefs-overview-v1",
+    status: scalars.status,
+    freshness: "historical",
+    readingRule: "kin_conclusion_not_world_fact",
+    scanLimit: scalars.scanLimit,
+    recordLimit: scalars.recordLimit,
+    recordsOmittedWithinScan: scalars.recordsOmittedWithinScan,
+    skippedUnreadable: scalars.skippedUnreadable,
+    records,
+  };
+}
+
+export type MemoryDecode =
+  | { readonly ok: true; readonly memory: MemoryInfo }
+  | { readonly ok: false; readonly issues: readonly string[] };
+
+/**
+ * The memory read `gateway/memory_read.py::memory_read` answers: both packets decoded whole or
+ * not at all, each keeping its own status, reading rule and omission counts. There is NO
+ * `csrfToken` in the model — the read has no write partner — so none is kept even if a byte
+ * carries one. An empty ledger is a `not_retrieved` packet with no rows, which the panel
+ * renders as "no record yet", never as "the Kin remembers nothing".
+ */
+export function decodeMemoryPayload(raw: unknown): MemoryDecode {
+  const rec = asRecord(raw);
+  if (rec === null) return { ok: false, issues: ["$: 记忆响应不是 object"] };
+  const issues: string[] = [];
+  if (asString(rec.schemaVersion) !== MEMORY_SCHEMA_VERSION) {
+    issues.push(`$.schemaVersion: 期望 ${MEMORY_SCHEMA_VERSION}`);
+  }
+  const observedAt = asString(rec.observedAt);
+  if (observedAt === null) issues.push("$.observedAt: 缺失或非字符串");
+  const staleAfterMs = asNumber(rec.staleAfterMs);
+  if (staleAfterMs === null) issues.push("$.staleAfterMs: 缺失或非数值");
+  const commitments = parseCommitmentPacket(rec.commitments, "$.commitments", issues);
+  const beliefs = parseBeliefPacket(rec.beliefs, "$.beliefs", issues);
+  if (issues.length > 0 || observedAt === null || staleAfterMs === null || commitments === null || beliefs === null) {
+    return { ok: false, issues };
+  }
+  return { ok: true, memory: { commitments, beliefs, observedAt, staleAfterMs } };
+}
+
 function classifyStatus(status: number, url: string): ReadFailure {
   if (status === 401 || status === 403) {
     return { kind: "permission_denied", message: `${url} → HTTP ${status}：需要 Gateway 管理员只读鉴权。` };
@@ -1681,6 +2074,9 @@ export function createGatewayAdapter(options: GatewayAdapterOptions | null): Kin
         return unconfigured();
       },
       async recipe(): Promise<ReadResult<RecipeCoverageInfo>> {
+        return unconfigured();
+      },
+      async memory(): Promise<ReadResult<MemoryInfo>> {
         return unconfigured();
       },
     };
@@ -1899,6 +2295,15 @@ export function createGatewayAdapter(options: GatewayAdapterOptions | null): Kin
         return fail("contract_mismatch", `配方覆盖契约不匹配：${decoded.issues.slice(0, 6).join("；")}`);
       }
       return ok(decoded.coverage, "gateway", `gateway://${RECIPE_ENDPOINTS.recipe}`);
+    },
+    async memory(signal?: AbortSignal): Promise<ReadResult<MemoryInfo>> {
+      const response = await fetchJson(baseUrl, MEMORY_ENDPOINTS.memory, timeoutMs, signal);
+      if (!response.ok) return { ok: false, failure: response.failure };
+      const decoded = decodeMemoryPayload(response.data);
+      if (!decoded.ok) {
+        return fail("contract_mismatch", `记忆契约不匹配：${decoded.issues.slice(0, 6).join("；")}`);
+      }
+      return ok(decoded.memory, "gateway", `gateway://${MEMORY_ENDPOINTS.memory}`);
     },
   };
 }
