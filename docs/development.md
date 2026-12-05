@@ -1,8 +1,8 @@
-# P0 开发环境与工程门禁
+# P0 开发环境与检查命令
 
-## 固定基线
+## 固定版本
 
-| 组件 | W00 基线 |
+| 组件 | W00 版本 |
 | --- | --- |
 | Python | `>=3.12,<3.14`，由 uv 管理单项目锁文件 |
 | Python runtime 依赖 | Protobuf；并发、SQLite、CLI 与 socket 使用标准库 |
@@ -11,13 +11,13 @@
 | Minecraft | 1.21.4 |
 | Fabric | Loader 0.16.9、API 0.119.4+1.21.4、Yarn 1.21.4+build.8 |
 | Bridge build | Gradle Wrapper、Fabric Loom、JUnit 5、依赖锁 |
-| Node.js | 产品不需要；构建不前置；**但 Pyright 门禁需要 Node 运行时**，见下文 |
+| Node.js | 产品不需要；构建不前置；**但 Pyright 检查需要 Node 运行时**，见下文 |
 
-Web、Node、FastAPI、Pydantic、ORM/Alembic、Agent 框架、Baritone、媒体和容器均不属于 P0 core 依赖。Fabric/Minecraft 版本目前是候选执行基线，不代表已完成真实客户端验证。
+Web、Node、FastAPI、Pydantic、ORM/Alembic、Agent 框架、Baritone、媒体和容器均不属于 P0 core 依赖。Fabric/Minecraft 版本目前是候选执行版本，不代表已完成真实客户端验证。
 
-`uv run pyright` 是本仓库唯一需要 Node 的步骤，而它并不自带运行时：Pyright 先找 `PATH` 上的 `node`（默认 `PYRIGHT_PYTHON_GLOBAL_NODE=1`），找不到就用 `nodeenv` 从网络安装一个到 `%USERPROFILE%\.cache\pyright-python\nodeenv`。实测：本机 `PATH` 上的 node 是 v22.22.3，把 node 移出 `PATH` 后 Pyright 下载了 26.9.0。因此**同一份代码在不同主机上会跑在不同 Node 版本下**，且完全离线的环境跑不了这道门禁。
+`uv run pyright` 是本仓库唯一需要 Node 的步骤，而它并不自带运行时：Pyright 先找 `PATH` 上的 `node`（默认 `PYRIGHT_PYTHON_GLOBAL_NODE=1`），找不到就用 `nodeenv` 从网络安装一个到 `%USERPROFILE%\.cache\pyright-python\nodeenv`。实测：本机 `PATH` 上的 node 是 v22.22.3，把 node 移出 `PATH` 后 Pyright 下载了 26.9.0。因此**同一份代码在不同主机上会跑在不同 Node 版本下**，且完全离线的环境跑不了这项检查。
 
-现在这道门禁**已经固定**：开发依赖写成 `pyright[nodejs]`，锁文件里因此多了一个逐平台记摘要的 `nodejs-wheel-binaries`（当前 24.19.0），Pyright 只使用它。两条实测证据：把 `PATH` 上的 node 全部去掉（只留 `System32`），`pyright --version` 照常返回；先在最前面放一个必然失败的假 `node`，Pyright 仍然正常通过——两次都说明它根本没看 `PATH`。
+现在这项检查**已经固定**：开发依赖写成 `pyright[nodejs]`，锁文件里因此多了一个逐平台记摘要的 `nodejs-wheel-binaries`（当前 24.19.0），Pyright 只使用它。两条实测证据：把 `PATH` 上的 node 全部去掉（只留 `System32`），`pyright --version` 照常返回；先在最前面放一个必然失败的假 `node`，Pyright 仍然正常通过——两次都说明它根本没看 `PATH`。
 
 注意**没有**按另一条路去设 `PYRIGHT_PYTHON_GLOBAL_NODE=0`：装上 `nodejs` extra 之后那个变量不改变结果，而留一个不控制任何东西的设置正是本仓库一路在清理的那类问题（参见 W10 关于 `isPreserveFileTimestamps` 的结论）。
 
@@ -57,7 +57,7 @@ uv run python tools/generate_protos.py --buf <buf 可执行文件>
 
 两个实测细节。**（一）`--buf` 要给绝对路径**：Windows 上 `subprocess` 的 `CreateProcess` 不认相对路径，传一个仓库内的相对路径会报 `FileNotFoundError`——一个与原因毫无关系的错误（与 `MSYS_NO_PATHCONV` 那条同一类：错的样子指着别的地方）。**（二）要用仓库钉住的那个 buf 版本**（CI 的 `protocol` job 里写着，含该 release 的 sha256）。本机没有它时，从那个 release 取本平台的二进制，并**先核 release 自己的 `sha256.txt`**：清单里的 Linux 条目必须与仓库 pin 的摘要逐位相同——对得上，才说明这份清单确实是那个 release 的，同一份清单里其它平台的条目也才可信，再用它核你下载到的那一个。生成物本身由 CI 复核，所以本机的 buf 是一次工具使用，不是一个新的 pin。
 
-`.github/workflows/` 里的每个 action 都钉在**它那个 release 指向的 commit** 上，release 号写在旁边当注释（`uses: actions/checkout@fbc6f399… # v5`）。tag 是它的所有者能移动的名字，而这个仓库对其它一切取来的东西都做摘要核验（Gradle wrapper、服务端 jar、Bridge jar、buf CLI、夹具、用例判据），action 是同一类东西——外部代码，带着本仓库的凭据运行。`check_workflow_pins.py` 拒绝没钉的，也拒绝**钉了却不说出自哪个 release 的**：一个没人能追溯回 release 的裸 SHA 是没人能复核的钉。换 pin 与换其它 pin 一样是一次评审动作——读 release 的 diff、解析 tag、一次提交里同时改 SHA 和注释。
+`.github/workflows/` 里的每个 action 都钉在**它那个 release 指向的 commit** 上，release 号写在旁边当注释（`uses: actions/checkout@fbc6f399… # v5`）。tag 是它的所有者能移动的名字，而这个仓库对其它一切取来的东西都做摘要核验（Gradle wrapper、服务端 jar、Bridge jar、buf CLI、测试数据、用例判据），action 是同一类东西——外部代码，带着本仓库的凭据运行。`check_workflow_pins.py` 拒绝没钉的，也拒绝**钉了却不说出自哪个 release 的**：一个没人能追溯回 release 的裸 SHA 是没人能复核的钉。换 pin 与换其它 pin 一样是一次评审动作——读 release 的 diff、解析 tag、一次提交里同时改 SHA 和注释。
 
 ## 复核一份封存好的证据
 
@@ -96,7 +96,7 @@ uv run --no-project python tools/check_bridge_protocol.py
 uv run --no-project python tools/check_bridge_proto_java.py
 ```
 
-`check_bridge_host_boundary.py` 与 `check_bridge_artifacts.py` 是**同一条边的两道门禁**，词汇表在 `tools/bridge_host_rules.py` 里只声明一次：前者读源码（谁被允许写这些名字），后者读构建产物（编出来的 class 常量池、mixin JSON、access widener、entrypoint 与打包依赖里有没有这些引用）。产物门禁**需要产物**，因此它跟着构建走——已接进 Gradle 的 `check`（`./gradlew check` 会因违规而失败，这正是契约要的「构建必须失败」），要单独跑一次：
+`check_bridge_host_boundary.py` 与 `check_bridge_artifacts.py` 是**同一条边的两项检查**，词汇表在 `tools/bridge_host_rules.py` 里只声明一次：前者读源码（谁被允许写这些名字），后者读构建产物（编出来的 class 常量池、mixin JSON、access widener、entrypoint 与打包依赖里有没有这些引用）。产物门禁**需要产物**，因此它跟着构建走——已接进 Gradle 的 `check`（`./gradlew check` 会因违规而失败，这正是契约要的「构建必须失败」），要单独跑一次：
 
 ```text
 uv run --no-project python tools/check_bridge_artifacts.py --artifact bridge/build/libs/minekin-bridge-0.0.0.jar
@@ -117,7 +117,7 @@ cd bridge
 ./gradlew check
 ```
 
-`./gradlew check` **需要 PATH 上有 Python 解释器**：`checkHostBoundaryArtifacts` 把产物门禁接进了 `check`，而那道门禁是一个 Python 脚本。它按 `python3` 再 `python` 的顺序找（裸 Ubuntu 只有前者、Windows 通常只有后者），也认 `-PgatePython=<命令>` 这个属性。找不到时它会**先打一行 warning 说明原因和补救办法，再失败**——不是静默跳过：一道跳过的门禁与没有门禁是同一件事，而这个契约要的正是「构建必须失败」。**这也是为什么容器里那条构建命令要装 `python3`、并且要把 `tools/` 一起拷进去**（门禁与被守卫的模块分居两处，见开发 TODO 里那条实测）。
+`./gradlew check` **需要 PATH 上有 Python 解释器**：`checkHostBoundaryArtifacts` 把产物检查接进了 `check`，而那道检查是一个 Python 脚本。它按 `python3` 再 `python` 的顺序找（裸 Ubuntu 只有前者、Windows 通常只有后者），也认 `-PgatePython=<命令>` 这个属性。找不到时它会**先打一行 warning 说明原因和补救办法，再失败**——不是静默跳过：一道跳过的门禁与没有门禁是同一件事，而这个契约要的正是「构建必须失败」。**这也是为什么容器里那条构建命令要装 `python3`、并且要把 `tools/` 一起拷进去**（门禁与被守卫的模块分居两处，见开发 TODO 里那条实测）。
 
 当前锁定工作流分两步：版本目录固定直接依赖，Gradle dependency locking 固定解析图。Java 21 环境第一次解析依赖后须生成并评审 lockfile 与 verification metadata，禁止把未评审的自动更新与功能变更混在同一提交：
 

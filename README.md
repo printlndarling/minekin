@@ -22,7 +22,7 @@ Kin 也有稳定自称：游戏里报实际玩家 ID，介绍自己可以说“�
 
 首登基础原型会验证“看见树 → 走过去 → 正常取木/拾物 → 合成工作台和工具”的实际客户端链路；不能仅用工具命令声称完成。Kin 可依自己的生活策略建长期家、先搭临时据点，或带床四处旅行；家与下界门选址基于亲历地形、投入和当时目标，不要求整张地图的全局最优。
 
-Kin 开局默认有“逐步发展、击败末影龙并回到主世界”的长期主线，但刚出生时得从手头能做的事情开始：盘点材料、获得工具、逐步准备。人格与经历决定推进速度；它可改变甚至放弃主线，通关也不结束它的人生，更不是首个原型的验收门槛。朋友叫它去下界时，它会检查此刻装备、生命和食物、已知危险、自身经验与同伴关系，自主答应、先做准备或拒绝，不因一句邀请空手跟进传送门。重复经历应被它自主提炼成可实际调用、并随结果修订的组合技能，而不止是一堆日志。见[玩家旅程与进度边界](docs/player-journey.md)和[自主学习](docs/learning.md)。
+Kin 开局默认有“逐步发展、击败末影龙并回到主世界”的长期主线，但刚出生时得从手头能做的事情开始：盘点材料、获得工具、逐步准备。人格与经历决定推进速度；它可改变甚至放弃主线，通关也不结束它的人生，更不是首个原型的验收条件。朋友叫它去下界时，它会检查此刻装备、生命和食物、已知危险、自身经验与同伴关系，自主答应、先做准备或拒绝，不因一句邀请空手跟进传送门。重复经历应被它自主提炼成可实际调用、并随结果修订的组合技能，而不止是一堆日志。见[玩家旅程与进度边界](docs/player-journey.md)和[自主学习](docs/learning.md)。
 
 ## 拟采用架构
 
@@ -49,14 +49,14 @@ flowchart TD
 
 ## 仓库文档
 
-- [P0 开发环境与工程门禁](docs/development.md)：Python/Java 固定基线、本地命令、依赖锁与包边界。
+- [P0 开发环境与检查命令](docs/development.md)：Python/Java 的固定版本、本地命令、依赖锁定与包边界。
 - [开发执行控制计划](docs/development-execution-plan.md)：当前唯一 `NEXT`、阶段依赖、允许修改面、验证与 commit/push 协议。
-- [开发 TODO 与执行门禁](docs/development-todo.md)：详细调查、实测记录与历史任务账；当前任务以执行控制计划为准。
+- [开发 TODO 与执行要求](docs/development-todo.md)：详细调查、实测记录与历史任务账；当前任务以执行控制计划为准。
 - [ADR 0001：P0 两进程模块化单体](docs/adr/0001-p0-modular-monolith.md)：不引入 Web、ORM、Agent 框架和多 Python 服务的原因。
 
 - [架构与数据边界](docs/architecture.md)：模块职责、时延目标、感知约束和紧急控制。
 - [独立 Runtime 与 Web Dashboard](docs/standalone-runtime-dashboard.md)：Harness 产品形态、薄客户端 Bridge、Server Profile、实时状态与第一人称观战。
-- [技术架构与工程栈选择](docs/technical-stack-selection.md)：Python/Java/React 分工、自研 Harness、SQLite/IPC/媒体/部署/测试栈与升级门槛。
+- [技术架构与工程栈选择](docs/technical-stack-selection.md)：Python/Java/React 分工、自研 Harness、SQLite/IPC/媒体/部署/测试栈与升级条件。
 - [受管理客户端与自动版本切换](docs/managed-client-runtime.md)：自带启动器后端、本地离线身份、可选在线认证、无可见窗口运行、服务器探测、版本包和 Linux 部署。
 - [受管理目录与世界承载模式](docs/world-hosting-mode-contract.md)：独立 run directory、固定 bundle、远端加入与 Kin 自建 integrated LAN 世界。
 - [Kin 自建世界存储生命周期](docs/hosted-world-storage-lifecycle-contract.md)：原生创建/加载、双重单写锁、保存关闭、冷备、崩溃恢复与 LAN 验收。
@@ -64,12 +64,12 @@ flowchart TD
 - [Kin 自建世界提交与跨世界恢复](docs/hosted-world-commit-recovery-contract.md)：默认维度注册表、玩家/世界双保存水位、关闭故障矩阵、回滚分叉与记忆隔离。
 - [启动器供应链与玩家身份](docs/launcher-supply-chain-contract.md)：不可变 bundle、受信任下载、内容寻址缓存、跨版本 Bridge、token 暴露面与故障语义。
 - [P0 1.21.4 启动计划](docs/p0-launch-plan-contract.md)：官方/Fabric 元数据合并、Java/classpath/natives、默认离线身份、阻断条件与首个真客户端实验。
-- [P0 核心原型执行计划](docs/p0-prototype-execution-plan.md)：从规格冻结到真实进服、首快照、最小输入、故障恢复与证据晋级的严格垂直切片。
+- [P0 核心原型执行计划](docs/p0-prototype-execution-plan.md)：从规格冻结到真实进服、首个状态读数、最小输入、故障恢复与证据晋级的严格垂直切片。
 - [P0 minekin-core 内部架构](docs/p0-core-internal-architecture.md)：两进程 Core 的模块依赖、事件信封、会话状态机、SQLite 写线程、outbox、lease、恢复与 W00 接口。
-- [P0 离线 Session 参数兼容](docs/p0-offline-session-compatibility-contract.md)：Prism对照、offline/legacy候选、UUID/token/clientId/xuid参数矩阵、Bridge实况与验收门禁。
-- [P0 Thin Bridge 启动与装配](docs/p0-bridge-bootstrap-contract.md)：Fabric client entrypoint、core/nav bundle 拆分、线程边界、握手后连接及 capability 门控。
-- [P0 远程入服与离线身份](docs/p0-remote-admission-contract.md)：正常客户端连接入口、地址/SRV 策略、身份分层、JOIN/首快照门禁与失败分类。
-- [P0 隔离验证与证据门禁](docs/p0-validation-evidence-contract.md)：原版 dedicated/LAN 测试域、oracle 隔离、三时间线、证据包与 candidate→tested 晋级。
+- [P0 离线 Session 参数兼容](docs/p0-offline-session-compatibility-contract.md)：Prism对照、offline/legacy候选、UUID/token/clientId/xuid参数组合、Bridge实况与验收条件。
+- [P0 Thin Bridge 启动与装配](docs/p0-bridge-bootstrap-contract.md)：Fabric client entrypoint、core/nav bundle 拆分、线程边界、握手后连接及能力检查。
+- [P0 远程入服与离线身份](docs/p0-remote-admission-contract.md)：正常客户端连接入口、地址/SRV 策略、身份分层、加入与首个状态读数的检查条件及失败分类。
+- [P0 隔离验证与证据要求](docs/p0-validation-evidence-contract.md)：原版 dedicated/LAN 测试域、oracle 隔离、三时间线、证据材料与 candidate→tested 晋级。
 - [Linux 无窗口客户端与 Live View](docs/headless-client-media-contract.md)：虚拟显示、软件/GPU 渲染、资源隔离、画面捕获和零默认视觉调用。
 - [Runtime/Bridge IPC 与进程部署](docs/runtime-ipc-deployment-contract.md)：Protobuf、本机 UDS/loopback、双通道背压、lease、故障语义与 systemd 原型档。
 - [多服务器与多世界上下文](docs/world-context-contract.md)：同一 Kin 跨服连续、世界作用域、计划暂停/恢复、同名玩家隔离与世界重置。
@@ -79,13 +79,13 @@ flowchart TD
 - [身份、记忆持久化与崩溃恢复](docs/persistence-recovery-contract.md)：同一 Kin 的身份根、重启恢复、瞬时状态失效、备份与迁移。
 - [记忆检索、巩固与遗忘](docs/memory-retrieval-consolidation-contract.md)：启动自我包、证据检索、摘要修订、合理遗忘与上下文成本。
 - [开发路线与验收](docs/roadmap.md)：分阶段原型、演示场景和衡量办法。
-- [开发 TODO 与执行门禁](docs/development-todo.md)：从 W00 到产品阶段的可执行队列、环境缺口与提交纪律。
+- [开发 TODO 与执行要求](docs/development-todo.md)：从 W00 到产品阶段的可执行队列、环境缺口与提交纪律。
 - [数据根与身份创建：提案（未批准）](docs/run-directory-proposal.md)：`MINEKIN_HOME`/`MINEKIN_USERNAME` 与目录布局。契约都没有规定数据根位置，本文是提案而非契约。
 - [设计决策与验证问题](docs/decisions.md)：已定原则、原型假设、首轮默认决议与进入开发前的检查条件。
-- [开发前文档收口审计](docs/pre-development-closure-audit.md)：全仓覆盖、未决项分类、P0 实证门禁与开发放行判断。
+- [开发前文档收口审计](docs/pre-development-closure-audit.md)：全仓覆盖、未决项分类、P0 实证条件与开发放行判断。
 - [重大待确认清单](docs/critical-confirmations.md)：只记录会改变项目根本方向的问题；当前无开放项。
 - [Alma 参考研究](docs/alma-reference.md)：公开文档能证实的机制、Minekin 的借鉴点与差异。
-- [可借鉴项目与源码仓库](docs/inspiration-projects.md)：Axon、llm-playing-minecraft、Voyager、Hermes、OpenClaw、Baritone、AltoClef、Meteor、Mineflayer/Mindcraft 的用途、限制与许可门禁。
+- [可借鉴项目与源码仓库](docs/inspiration-projects.md)：Axon、llm-playing-minecraft、Voyager、Hermes、OpenClaw、Baritone、AltoClef、Meteor、Mineflayer/Mindcraft 的用途、限制与许可要求。
 - [外部工具与自主查资料](docs/external-tools.md)：研究任务、协作承诺、知识验证及工具能力边界。
 - [玩家在线模式与首次进入](docs/lifecycle.md)：陪玩/独立运行、初见、下线、重返与模式切换。
 - [人格与行为变化](docs/personality.md)：自定义/随机初始人格、价值观、心境、习惯、恶作剧与长期改变。

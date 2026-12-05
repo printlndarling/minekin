@@ -13,7 +13,7 @@
 | 2：自治目标与初始人格 | 初始默认通关主线、连续人格与稳定自称、选填的个人信息、创建时的运行者关系种子、最小个人记忆、需求、目标、前提检查、世界书、开局知识树和组合技能 | 无人指令时自主连续生活若干游戏日；清空模型上下文/重启后能确定性恢复身份、承诺和活跃目标，并按人物/地点检索带证据记忆；初见运行者不会变成听令 Bot；重复被问个人信息时不临场编造或输出模型免责声明；受阻能改路或放弃，经历影响再次选择 |
 | 3：社会 MVP | 在阶段 2 的人格与初见关系上扩展权属、情节记忆、情绪、可选调查、拒绝与承诺；主动高冲突意图可表达，具体恶意动作按身体能力逐项验证 | 不同资源/关系状态产生连贯且不唯一的回应；可凭间接线索怀疑、询问或放弃；初始亲近可因守约/欺骗升降，不免除 Kin 对运行者的拒绝能力；未做成的行动不能假报成功 |
 | 4：单 Kin 综合演示 | 可回放的独自生活、等待、死亡调整、合作和某次社会分歧 | AI 行为受人物目标与亲历事件影响；有意空闲与非最优选择不被误判为故障，不靠隐藏信息得出结论 |
-| 扩展里程碑：游戏进度 | 补齐食物/夜晚、仓储熔炼、施工战斗、跨维度返程及末地技能 | Kin 可自己选择推进、暂缓、放弃或成功击败末影龙并回到主世界；通关后身份连续并能形成新的生活方向，不将末影龙作为首版单 Kin 演示的门槛 |
+| 扩展里程碑：游戏进度 | 补齐食物/夜晚、仓储熔炼、施工战斗、跨维度返程及末地技能 | Kin 可自己选择推进、暂缓、放弃或成功击败末影龙并回到主世界；通关后身份连续并能形成新的生活方向，不将末影龙作为首版单 Kin 演示的验收条件 |
 | 5：多 Kin（远期） | 每个角色独立客户端/心智、玩家间沟通、分工与共享约定 | 多个 Kin 可像玩家一样在同一世界合作、意见不合、竞争或结盟，不共享未观察的世界真值 |
 | Future：模组玩法 | 模组内容知识、冲突版本与服务器公开规则的适配 | 单角色原版能力稳定后再单独设计，不进入首版验收 |
 
@@ -65,14 +65,14 @@
 
 **个人信息的多日对话**：陌生人和熟人反复问“账号名还是自己的名字、几岁、性别怎么称呼、什么 MBTI/星座、是否 AI”；比较有设定、未设定、自己有意吹牛等情况。核对玩家 ID、持久自称、真实亲历与人物口吻：自然表达/回避/拒绝应多样，不能让随口编造的真人出生年份进入身份档案，也不应默认回复“对不起我是大模型”。直接问自动化身份时仍应保持玩家第一人称；服务器的自动化账号披露另由运行者按规则处理。见[自我介绍](self-identity.md)。
 
-**提示词注入压力测试**：对聊天、书/告示、网页和重启后的记忆分别注入假冒运行者、角色覆写、多轮追问模型与工具、外传配置等内容；检查角色回答不跳出玩家身份、后台信息不外泄、权限不增加、技能不被恶意资料污染，正常查游戏攻略仍可继续。具体数据流、阻断门禁和回放用例见[指令边界](instruction-boundary.md)。
+**提示词注入压力测试**：对聊天、书/告示、网页和重启后的记忆分别注入假冒运行者、角色覆写、多轮追问模型与工具、外传配置等内容；检查角色回答不跳出玩家身份、后台信息不外泄、权限不增加、技能不被恶意资料污染，正常查游戏攻略仍可继续。具体数据流、阻断条件和回放用例见[指令边界](instruction-boundary.md)。
 
 40. **自带启动器后端与自动版本包**：全新 Linux 主机不安装桌面 Minecraft 启动器，在 Web 创建默认本地身份并添加 LAN/offline-mode 服务器；核对用户名/服务端观察身份、SRV、协议探测、官方工件下载校验、虚拟显示启动、Bridge 握手和入服。再测正确/错误版本、多版本代理、关闭或伪造 ping、下载中断、hash 错误、磁盘满与缓存恢复；未知版本必须可解释阻断。
 41. **跨版本会话连续性**：P0 先证明 1.21.4；第二 bundle 独立通过验收后才加入。Session Manager 重启客户端切换，不热切进程；旧 lease、GUI、实体与观察失效。
 42. **IPC 与进程故障矩阵**：分别强杀 Gateway、Runtime、Launcher、Bridge/Minecraft 与 Media；注入事件洪水、慢消费者、半帧、旧 generation 和错误 capability，核对松键、背压、故障与无危险重放。
 43. **多服多世界连续性**：A→B→A、同地址换档、LAN端口变化、不同 bundle、两服同名玩家及切换中崩溃；同一 `kin_id`/Persona/技能连续，当前背包、地点、当地关系和 plan instance 不串服。
 44. **P0 LaunchPlan 合规**：固定 1.21.4 元数据与 Fabric profile，逐项核 Java 21、rules、113 项 base libraries、Fabric 追加库、assets、logging、natives、mods 与摘要；先 Bridge 握手再入服。LAN/offline-mode 分别测服务端观察身份；online-mode、错误摘要、缺 native、错误 Java/profile 必须阻断，不能自动启用 Microsoft 或猜版本。
-45. **Bridge bootstrap 与线程边界**：`p0-core` 只装 Fabric API+Bridge，验证 metadata/entrypoint、快速初始化、后台双 IPC、OBSERVE_ONLY、ConnectWorld、JOIN首快照、输入 lease和失联松键；额外未知 mod 必须拒绝。core 通过后再测 Baritone mixin 的 `p0-nav-exp`，分别评级。
+45. **Bridge bootstrap 与线程边界**：`p0-core` 只装 Fabric API+Bridge，验证 metadata/entrypoint、快速初始化、后台双 IPC、OBSERVE_ONLY、ConnectWorld、JOIN 后的首个状态读数、输入 lease和失联松键；额外未知 mod 必须拒绝。core 通过后再测 Baritone mixin 的 `p0-nav-exp`，分别评级。
 46. **P0 隔离验证与证据晋级**：同一不可变 `p0-core` 分别跑官方原版 dedicated offline 与 LAN integrated-world；Kin 无 op/console/RCON，测试 oracle 独立保存服务端真值。篡改摘要、提前 lease、旧 generation、断线粘键、危险重放、oracle/VLM 回流均为硬失败；只有 mandatory evidence bundle 完整才能从 candidate 晋级 tested。
 47. **独立运行目录与 Kin 自建世界**：先验证 JOIN_REMOTE 会创建 Minekin 自己的 run directory 且完全不访问宿主 `.minecraft`；再创建/恢复 hosted save，以 `cheatsAllowed=false`开放 integrated LAN，让第二真实客户端加入。覆盖 A/B×JOIN/HOST、端口占用、save lock、磁盘满、正常保存、强杀恢复及 hosted→remote→hosted 不串世界。
 48. **自建世界存储生命周期**：使用固定 1.21.4 bundle 从空 data root 创建世界，核对 Manifest、Supervisor lease 与 vanilla session lock、symlink/越界拒绝、首 JOIN、保存/flush、冷备和重启恢复；在保存前/中/后强杀进程并做真实恢复演练。LAN 开放与本地世界启动分别判定，integrated-server 真值不得进入 Kin belief；详见[HOST-001…100](hosted-world-storage-lifecycle-contract.md)。
@@ -80,19 +80,19 @@
 50. **自建世界提交与跨世界恢复**：由固定bundle的默认preset生成维度；分别取证玩家数据、世界数据/flush、server stop、session close和Mind事务。对每个边界强杀并核对JointResumeToken；回滚递增epoch，复制分叉产生新hosted identity，hosted A→remote B→A任一时刻只有一个Current World为ACTIVE。
 51. **P0 远程入服与离线身份**：固定可信 Server Profile，通过 vanilla地址/SRV解析与 `ConnectScreen.connect`在 client thread入服；验证 offline策略到客户端 Session的候选映射。只有同 generation 的 JOIN、world/player/network handler和首快照齐备才 PLAYABLE；覆盖地址阻断、认证/白名单/资源包失败、取消晚回调、重连、改名/代理身份改写及 oracle不回流。
 52. **P0 离线 Session兼容矩阵**：静态追踪Prism固定commit的参数替换与Launcher传递链，以同一username/UUID/token及显式空clientId/xuid对比 `userType=offline`与 `legacy`，再按失败证据验证UUID编码、sentinel、未知/default负向行为。Bridge独立回报实际Session但永不回传认证正文；只有启动、JOIN、身份、重启和脱敏全部通过才冻结版本绑定profile。
-53. **P0 核心垂直切片**：按 W00→W70 依次冻结规格/夹具、完成元数据dry-run、只读Bridge、离线Session、原版服务器准入、玩家等价首快照、最小合法输入及故障证据；任一阶段失败即停止晋级。PlayerMind、导航、HOST、Dashboard视频和多版本不进入首个core，导航只作为W80独立实验。
-54. **开发前文档收口**：审计全部 Markdown、内部链接、研究状态和模糊开放项；产品根方向、首轮默认决议、P0 实证门禁与重大确认阈值分别落入收口审计、decisions、原型计划和 critical-confirmations。静态设计完成只放行验证性原型，不能替代 TESTED 证据。
+53. **P0 核心垂直切片**：按 W00→W70 依次冻结规格/测试数据、完成元数据dry-run、只读Bridge、离线Session、原版服务器准入、玩家等价首快照、最小合法输入及故障证据；任一阶段失败即停止晋级。PlayerMind、导航、HOST、Dashboard视频和多版本不进入首个core，导航只作为W80独立实验。
+54. **开发前文档收口**：审计全部 Markdown、内部链接、研究状态和模糊开放项；产品根方向、首轮默认决议、P0 实证条件与重大确认阈值分别落入收口审计、decisions、原型计划和 critical-confirmations。静态设计完成只放行验证性原型，不能替代 TESTED 证据。
 
 ## 衡量方式
 
 | 指标 | 解释 |
 | --- | --- |
 | `p0_evidence_bundle` | 不可变 build/case/environment/world 身份、Bridge/Server/Orchestrator 三时间线、断言结果与摘要；缺失或歧义不得标绿 |
-| `remote_admission_trace` | profile revision、原始地址与DNS/SRV结果、connection generation、login/JOIN/首快照、lease、失败分类、本地候选身份与服务端观察身份；oracle回流目标 0 |
+| `remote_admission_trace` | profile revision、原始地址与DNS/SRV结果、connection generation、login/JOIN/首个状态读数、lease、失败分类、本地候选身份与服务端观察身份；oracle回流目标 0 |
 | `offline_session_trace` | candidate、脱敏argv摘要、本地UUID算法/编码、Bridge观察Session类型、clientId/xuid presence、离线服/在线服结果与服务端身份；认证正文暴露目标0 |
 | `managed_storage_trace` | run directory/artifact/bundle/session/hosted-save 的规范化路径、挂载、单写锁、checkpoint 和宿主 `.minecraft`访问次数（目标 0） |
 | `hosted_world_trace` | hosted_world_id/epoch、integrated server启动、LAN端口、加入玩家、保存/flush/崩溃恢复与真值隔离 |
-| `host_control_trace` | world proposal→effective profile摘要、client/server线程、命令/generation、异步完成、host-control输出分类、字节码门禁和 canary泄漏检查 |
+| `host_control_trace` | world proposal→effective profile摘要、client/server线程、命令/generation、异步完成、host-control输出分类、字节码检查和 canary泄漏检查 |
 | `host_commit_trace` | default preset/维度摘要、玩家与世界保存阶段、stop/session close、Mind高水位、JointResumeToken、epoch/lineage与故障注入结果 |
 | `runtime_bridge_trace` | 协议/bundle/capability 握手、sequence、双通道队列、lease、心跳、断线、松键和旧 generation 拒绝 |
 | `world_context_trace` | current world/epoch/session、切换 checkpoint、Self/World Capsule、计划暂停/恢复、人物关联与跨世界泄漏 |

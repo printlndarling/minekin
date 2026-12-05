@@ -1,6 +1,6 @@
 # Minekin 并行开发调度计划
 
-版本：2026-09-26 激活、2026-09-27 第四轮补「M 侧审查的写操作边界」与 H 当前施工支。目的：把一个串行 Qoder 会话拆成可独立推进的实现、前端和真实验证工作流，同时保留当前证据门禁和用户决策边界。本文是**并行作业协议**，不是宣称这些能力已经完成；主控已于 2026-09-26 把它与 `development-execution-plan.md` 的主干状态原子对齐（主干 §2 `lane_next` 激活表与唯一 integration `NEXT` = `PARALLEL-INTEGRATION-GATE-001`，此后每合一张 lane 卡即回写主干状态）。
+版本：2026-09-26 激活、2026-09-27 第四轮补「M 侧审查的写操作边界」与 H 当前施工支。目的：把一个串行 Qoder 会话拆成可独立推进的实现、前端和真实验证工作流，同时保留当前证据要求和用户决策边界。本文是**并行作业协议**，不是宣称这些能力已经完成；主控已于 2026-09-26 把它与 `development-execution-plan.md` 的主干状态原子对齐（主干 §2 `lane_next` 激活表与唯一 integration `NEXT` = `PARALLEL-INTEGRATION-GATE-001`，此后每合一张 lane 卡即回写主干状态）。
 
 ## 1. 当前现场与启动条件
 
@@ -12,7 +12,7 @@
 
 | Lane / 初始 `lane_next` | 独占修改面 | 禁止碰的面 | 可交付的第一张卡 |
 | --- | --- | --- | --- |
-| M 主控/集成 | `docs/development-execution-plan.md`、`docs/development-todo.md`、`docs/qoder-execution-handoff.md`、本计划、合并/门禁记录；主干 refs | 不在他人正在施工的分支改代码；不替执行者改判据求绿 | B2 checkpoint → 启用并行规则 → 逐分支双审和合并 |
+| M 主控/集成 | `docs/development-execution-plan.md`、`docs/development-todo.md`、`docs/qoder-execution-handoff.md`、本计划、合并/检查记录；主干 refs | 不在他人正在施工的分支改代码；不替执行者改判据求绿 | B2 checkpoint → 启用并行规则 → 逐分支双审和合并 |
 | E 真实运行/证据 | 当前 B2 专属证据记录、其 case/判官必要改动；规范数据卷的**唯一写入者** | `dashboard/**`、自动入口产品代码、他人独立卷；不得连接用户远程服 | B2 当前构建的剩余受控证据，缺 fixture 与未实现行为逐条分开 |
 | V 1.20.1 游戏内调试 | 独立卷/独立 Kin 的本地真实 run 与 `docs/validation/**` 中自己的报告；产品源码只读。**当前施工支（2026-09-27 第六轮收口）**：`codex/minekin-v1201-auto-status` @ `../minekin-wt-v1201-auto-status`（base `cb4786f`，卡 V2，lane 尖 `9ec4486`）**已合完**（合并 `b6f23a8`），该 lane 手上没有活动施工支；`lane_next` = **无安全可派卡，停等具名**（⑤ 家族在 1.20.1 侧没有加入者起跳面 ⇒ 需先有一张 H 面的 runner 卡；其余是 H-3/H-4 产品下载器归属，属主控决策） | 规范卷（本卡连 `:ro` 都不挂）、B2 文件、runner/判官/case/registry（`test-orchestrator/**` 此刻归 H 的 `H1c`）、用户远程服 | `V1201-AUTO-STATUS-ON-1201-001`：1.20.1 侧的 auto × `--enable-status` 活体读数＋⑤ 家族是否复现的形状计数＋bridge 阻断复核 |
 | S 自动入服安全 | `src/minekin_core/cli/auto_session.py`、必要 `bootstrap.py`/`server_profile.py` 和对应单元/契约测试（路径若需扩大先给 M） | `test-orchestrator/**`、证据工具、case fixtures、registry、规范卷、主计划 | `V1201-AUTO-ENTRY-GATE-ORDER-001`；之后 N2 预算参数校验，另卡另提交 |
@@ -94,11 +94,11 @@ A1 的 G1/G2：`domain.sh` 未识别 `--auto-bundle`，封证入口仍强制 `--
 
 ## 4. 第二、三波与完成门
 
-第二波在第一波接口/运行读数稳定后：G 冻结只读 Gateway read model（只读快照/事件游标、来源/陈旧度、字段脱敏、localhost/auth/CSRF/origin），实现独立 Gateway adapter；D 接真 API/WS 并证明断线重连/乱序/陈旧提示；H 扩真跑矩阵与自动路径；E 重跑受影响的 1.20.1 current-build。Gateway 新进程属于 P2，不改变 P0 两进程证据，也不让浏览器持有 Bridge 凭据。媒体 lane 需真实 framebuffer 采集、独立故障与画面 provenance 后才可接 Live View；没有真帧就显示不可用。
+第二波在第一波接口/运行读数稳定后：G 冻结只读 Gateway read model（只读状态/事件游标、来源/陈旧度、字段脱敏、localhost/auth/CSRF/origin），实现独立 Gateway adapter；D 接真 API/WS 并证明断线重连/乱序/陈旧提示；H 扩真跑矩阵与自动路径；E 重跑受影响的 1.20.1 current-build。Gateway 新进程属于 P2，不改变 P0 两进程证据，也不让浏览器持有 Bridge 凭据。媒体 lane 需真实 framebuffer 采集、独立故障与画面 provenance 后才可接 Live View；没有真帧就显示不可用。
 
 第三波按主计划产品依赖顺序拆为 Navigation/Perception、Survival Action/Inventory、Mind/Goal/Persona、Persistence/Memory、Social/Long-soak、Release/UX 多 lane；每 lane 在分配路径和可观察验收前只做契约/原型，不宣称完整自治。HOST §5 三个所有权、PERSIST case IDs、进程接管/数据保留仍是决策门；未拍板时只推进不依赖它们的本地工作。S4 单 Kin 演示须真实客户端连续活动、重启/失败恢复、人格与社会后果的多日证据；S5 多 Kin/跨维度是后续扩展，不作为当前 P0 完成条件。
 
-**里程碑按可演示能力而非提交数计**：M0 本地 1.20.1 同 run 可玩（已封证，但自动 runner 仍需 H）；M1 P0 所需 case/故障门禁真正可复判；M2 经本次授权的 V08 无动作入服；M3 经另次授权的 V09 限幅控制与 V10 demo；M4 HOST/PERSIST 决策和真跑；M5 Dashboard/Gateway/媒体真实接线；M6 单 Kin 生存→自治→社会长期演示。每个里程碑列 PASS/FAIL/BLOCKED、run/bundle/commit/SHA、未测，不能用完成百分比替代。
+**里程碑按可演示能力而非提交数计**：M0 本地 1.20.1 同 run 可玩（已封证，但自动 runner 仍需 H）；M1 P0 所需 case/故障检查真正可复判；M2 经本次授权的 V08 无动作入服；M3 经另次授权的 V09 限幅控制与 V10 demo；M4 HOST/PERSIST 决策和真跑；M5 Dashboard/Gateway/媒体真实接线；M6 单 Kin 生存→自治→社会长期演示。每个里程碑列 PASS/FAIL/BLOCKED、run/bundle/commit/SHA、未测，不能用完成百分比替代。
 
 ## 5. 审查、晋级与停机规则
 

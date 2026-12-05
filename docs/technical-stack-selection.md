@@ -41,7 +41,7 @@ Minecraft JVM
 └── Fabric Thin Bridge
 ```
 
-受控原版服务器和 test-orchestrator 是测试夹具，不算产品常驻服务。P0 不独立启动 Gateway、Launcher、Runtime、媒体服务和 Dashboard；Python 包内保留模块边界，以后按故障隔离和安全需要拆进程。即使暂时同进程，仍禁止浏览器直达 Bridge、绕过 lease 或让 Launcher 修改人格数据。
+受控原版服务器和 test-orchestrator 是测试用的环境，不算产品常驻服务。P0 不独立启动 Gateway、Launcher、Runtime、媒体服务和 Dashboard；Python 包内保留模块边界，以后按故障隔离和安全需要拆进程。即使暂时同进程，仍禁止浏览器直达 Bridge、绕过 lease 或让 Launcher 修改人格数据。
 
 ## 目标产品进程拓扑（P2 以后）
 
@@ -94,17 +94,17 @@ OpenAI-compatible API 可以作为模型适配面的一个实现，但不把任�
 | Hermes/OpenClaw | 借鉴，不依赖其核心 | 借鉴 session、skills、tool gateway、observer/dashboard；不继承其权限模型或 Minecraft 能力 |
 | MCP | 外部工具可选适配器 | MCP 是能力接入协议，不是信任边界；每个调用仍需 Minekin policy、预算、schema 与出站检查 |
 
-## 语言与依赖基线
+## 语言与依赖版本
 
 ### Python 控制面
 
-- Python `3.12.x` 作为 P0 基线；项目声明 `>=3.12,<3.14`，验证后再扩大；
+- Python `3.12.x` 作为 P0 使用的版本；项目声明 `>=3.12,<3.14`，验证后再扩大；
 - P0 用 `uv` 单项目锁文件、标准库 `asyncio/sqlite3`、生成的 Protobuf 类型、Ruff、Pyright、pytest；
 - P1 才加入 Pydantic v2 与 `httpx`，用于领域 schema、模型和公开资料适配；
 - SQLAlchemy 2.x + Alembic 仅在表结构和迁移复杂度证明需要时进入 P1/P2；此前单写 repository 隔离 SQL，禁止业务层散写；
 - FastAPI + Uvicorn、pytest-asyncio/Hypothesis 与 OpenTelemetry 在对应 API、并发属性测试和可观测需求出现时加入，不作为 W00 安装前置。
 
-Python 3.12 是稳定工程基线而非性能层。若 profiling 证明调度或媒体路径 CPU 不足，优先隔离热点，不提前把整个控制面改写为 Rust/Go。
+Python 3.12 是稳定的工程版本，不承担性能优化。若 profiling 证明调度或媒体路径 CPU 不足，优先隔离热点，不提前把整个控制面改写为 Rust/Go。
 
 ### Minecraft Bridge
 
@@ -121,7 +121,7 @@ Bridge 首选 Java 而不是 Kotlin，以减少 Mixin/Yarn/Fabric 版本调试�
 
 - Node.js 24 LTS、pnpm、TypeScript strict；
 - React + Vite；
-- TanStack Query 管 REST server state；实时快照/事件用原生 WebSocket 客户端和小型领域 store；
+- TanStack Query 管 REST server state；实时状态/事件用原生 WebSocket 客户端和小型领域 store；
 - OpenAPI 生成只读/管理 API 客户端；Bridge proto 不生成到浏览器；
 - Playwright 做关键流程，Vitest 做组件/纯逻辑；
 - 第一版 CSS 采用轻量 token + CSS Modules，不为面板引入重型设计系统。
@@ -186,7 +186,7 @@ Tool Gateway 是 Runtime 内的受限子系统，不是能任意执行 shell 的
 - URL 解析后做 scheme/host/IP 检查，阻断 loopback、link-local、内网和重绑定；目标服地址不自动成为网页白名单；
 - 每个 job 有 world/context、发起原因、期限、token/金额/网络预算和 cancel；
 - 网页文本进入 `untrusted_content`，只能形成带来源的候选知识；
-- 生成 SkillSpec 先进入 candidate，经过静态校验、沙箱/受控世界试做和证据门禁才可复用；
+- 生成 SkillSpec 先进入 candidate，经过静态校验、沙箱/受控世界试做和证据检查才可复用；
 - P0 禁止模型生成并直接运行 Python、Java、shell 或任意 Fabric 代码。
 
 公开资料任务用 SQLite job/outbox 表持久化。断网时 Kin 可以承认“暂时查不到”，继续本地生存；工具恢复后不自动执行已经过期的承诺。
@@ -242,7 +242,7 @@ P0 不创建三个 Python app：先以一个 `minekin-core` 包含 launcher/sess
 1. 冻结 P0 最小工具链与依赖上限，生成一页可审计安装清单；
 2. Launcher dry-run 生成 1.21.4 offline 参数与独立目录；
 3. Java Bridge 只读握手、心跳、能力与安全松键；
-4. Runtime 接收受限自身快照并写入事件账本；
+4. Runtime 接收受限的自身状态并写入事件账本；
 5. Gateway 暴露健康、会话与只读状态，Dashboard 显示连接/世界/最近事件；
 6. 加一个短 lease 的“向前移动/释放”动作；
 7. 强杀 Runtime/Bridge/客户端并证明无残留输入、同一 Kin 恢复且瞬时世界状态重验；
