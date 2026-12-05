@@ -54,6 +54,7 @@ from minekin_core.adapters.sqlite.session_log import (
     AUTH_POLICY_FROZEN,
     AUTONOMOUS_RUN_HALTED,
     CLIENT_EXITED,
+    COMMITMENT_CLOSED,
     COMMITMENT_RECORDED,
     COMMITMENT_REJECTED,
     HELLO_ACCEPTED,
@@ -675,6 +676,16 @@ def test_the_commitment_rows_read_as_the_minds_own_verdicts(tmp_path: Path) -> N
             "keys": ["text"],
         },
     )
+    record(
+        tmp_path,
+        COMMITMENT_CLOSED,
+        {
+            "ref": "event-commitment-1",
+            "outcome": "fulfilled",
+            "evidence_ref": "tick=2;generation=2",
+            "observation_ref": "tick=2;generation=2",
+        },
+    )
 
     by_title = {event["title"]: event for event in build_timeline(tmp_path, limit=5)}
 
@@ -686,6 +697,11 @@ def test_the_commitment_rows_read_as_the_minds_own_verdicts(tmp_path: Path) -> N
     assert rejected["kind"] == "decision"
     assert rejected["outcome"] == "rejected"
     assert rejected["detail"] == "reason_code=COMMITMENT_NO_EVIDENCE, text_chars=30"
+    closed = by_title[COMMITMENT_CLOSED]
+    assert closed["kind"] == "decision"
+    assert closed["outcome"] == "applied"
+    # The row the close names stays in the ledger; the panel shows how it ended.
+    assert closed["detail"] == "outcome=fulfilled, evidence_ref=tick=2;generation=2"
 
 
 def test_a_said_row_reads_as_speech_with_its_words_and_an_honest_outcome(tmp_path: Path) -> None:

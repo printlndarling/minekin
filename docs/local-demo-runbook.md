@@ -1519,6 +1519,8 @@ step: collect_dropped INTERRUPTED SESSION_STOP_REQUESTED (action_id ee48578c…)
 
 **按实/不声明**：单元面。**不声明活体**：真实模型在跑里真的附 `commit`、以及下一会话真的"记得但要重验"的读数——等活体线恢复后取。门（uv）：pyright 0/0/0、ruff 0、format 522、全仓 **4209 passed / 2 skipped**。
 
+**2026-12-06 补记**：完成与修订已落地，见 `docs/development-execution-plan.md` 追加四十一。`CommitmentClosed` 是旁边的新行，修订是一条带 `supersedes_ref` 的新记录；读者按两种事件推导未完成，原行不改写。
+
 ## 六之五十八、RETRY 类定案：释放与停止不再是"可重放效力"（2026-10-07，单元面交付；设计定案）
 
 **缺口（具名待设计项收口）**：`domain/recovery.py` 的恢复表自早期起列着 `RELEASE_ALL`/`STOP_SESSION` 两个"RETRY 类"效力，而全仓**从来没有任何地方开过这两张单**（`open_effect` 只有 START_CLIENT/CONNECT_WORLD/INPUT_LEASE 三处）。六之四十六把候选语义"重放＝下一次 wind-down 的释放"标成待设计——它触碰"重启后 `waiting` 须空"的断言，而且照那个语义这两张单在整个会话期都无法结账（没有重放者）。本轮把这一格按设计定案收口。

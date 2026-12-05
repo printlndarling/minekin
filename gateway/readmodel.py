@@ -36,6 +36,7 @@ from minekin_core.adapters.sqlite.session_log import (
     AUTH_POLICY_FROZEN,
     AUTONOMOUS_RUN_HALTED,
     CLIENT_EXITED,
+    COMMITMENT_CLOSED,
     COMMITMENT_RECORDED,
     COMMITMENT_REJECTED,
     HELLO_ACCEPTED,
@@ -157,6 +158,9 @@ _AUTH_DETAIL_FIELDS: Final = (
 # which has no second home here.
 _COMMITMENT_DETAIL_FIELDS: Final = ("text", "due", "evidence_ref")
 _COMMITMENT_REJECTED_DETAIL_FIELDS: Final = ("reason_code", "evidence_ref", "text_chars")
+# The close row shows how the intention ended and what showed it; the recorded row's
+# event id it names stays in the ledger, like `action_id` and the other locators.
+_COMMITMENT_CLOSED_DETAIL_FIELDS: Final = ("outcome", "evidence_ref")
 
 # The chat rows: a heard line shows who said it and what they said; the omission
 # row shows only the count — there are no words to show, which is the point.
@@ -454,6 +458,8 @@ def _detail(row: EventRow) -> str | None:
         return _named_detail(row.payload, _SKILL_STEP_DETAIL_FIELDS)
     if row.event_type == COMMITMENT_RECORDED:
         return _named_detail(row.payload, _COMMITMENT_DETAIL_FIELDS)
+    if row.event_type == COMMITMENT_CLOSED:
+        return _named_detail(row.payload, _COMMITMENT_CLOSED_DETAIL_FIELDS)
     if row.event_type == COMMITMENT_REJECTED:
         return _named_detail(row.payload, _COMMITMENT_REJECTED_DETAIL_FIELDS)
     if row.event_type == PLAYER_CHAT_OBSERVED:
@@ -1158,10 +1164,13 @@ TIMELINE_READING: Final[Mapping[str, tuple[str, str]]] = {
     # The run's last word, in the same family as the two decision rows above: `applied` says
     # Core recorded the halt, not that the halt was a success — the name is in `stop_reason`.
     AUTONOMOUS_RUN_HALTED: ("decision", "applied"),
-    # Slice B's two rows: the mind's own commitment candidates as the gateway judged them.
+    # Slice B's rows: the mind's own commitment candidates as the gateway judged them.
     # Same decision family as the halt row — `applied` says Core kept the intention, not
     # that the intention happened; `rejected` is the matrix cell in the payload's name.
+    # A close is `applied` for the same reason: Core recorded the ending, and whether
+    # the words of the ending are true is not this projection's question.
     COMMITMENT_RECORDED: ("decision", "applied"),
+    COMMITMENT_CLOSED: ("decision", "applied"),
     COMMITMENT_REJECTED: ("decision", "rejected"),
     # The one row whose outcome this table cannot carry: whether it was applied is a reading
     # of its own payload, so the entry below is only the fallback when that reading fails.

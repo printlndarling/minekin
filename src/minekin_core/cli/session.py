@@ -99,6 +99,7 @@ from minekin_core.adapters.sqlite.session_log import (
     AUTH_POLICY_FROZEN,
     AUTONOMOUS_RUN_HALTED,
     CLIENT_EXITED,
+    COMMITMENT_CLOSED,
     COMMITMENT_RECORDED,
     COMMITMENT_REJECTED,
     HELLO_ACCEPTED,
@@ -153,7 +154,12 @@ from minekin_core.cli.session_runtime import (
     supervise_session,
 )
 from minekin_core.domain.auth_policy import AuthPolicy
-from minekin_core.domain.commitment import Commitment, judge_commitment_candidate
+from minekin_core.domain.commitment import (
+    Commitment,
+    CommitmentClose,
+    judge_commitment_candidate,
+    judge_commitment_close,
+)
 from minekin_core.domain.connection import ConnectionGenerations, ConnectionState
 from minekin_core.domain.decision_policy import decision_policy_from_environment
 from minekin_core.domain.errors import ErrorCategory, MinekinError, Retryability
@@ -1078,6 +1084,30 @@ def _shown_commitment_references(
     return frozenset(witnesses)
 
 
+def _shown_commitment_ids(session_history: Mapping[str, object]) -> frozenset[str]:
+    """The commitment event ids the resume packet actually showed the model.
+
+    A close or a revision may only name one of these rows: the packet's records
+    are the whole set of intentions this answer could have seen, and a reference
+    outside it is as invented as a reference outside the evidence witnesses.
+    """
+
+    commitments = session_history.get("commitments")
+    if not isinstance(commitments, Mapping):
+        return frozenset()
+    records = cast("Mapping[str, Any]", commitments).get("records")
+    if not isinstance(records, list):
+        return frozenset()
+    shown: set[str] = set()
+    for record in cast("list[object]", records):
+        if not isinstance(record, Mapping):
+            continue
+        event_id = cast("Mapping[str, Any]", record).get("event_id")
+        if isinstance(event_id, str) and event_id:
+            shown.add(event_id)
+    return frozenset(shown)
+
+
 def _candidate_diagnostics(candidate: object) -> dict[str, object]:
     """Bounded numbers and sanitised field names about a refused candidate.
 
@@ -1123,6 +1153,7 @@ def _commitment_verdict(
     judged = judge_commitment_candidate(
         candidate,
         witnesses=_shown_commitment_references(observation_ref, session_history),
+        shown_commitments=_shown_commitment_ids(session_history),
     )
     if isinstance(judged, Commitment):
         return (
@@ -1130,6 +1161,43 @@ def _commitment_verdict(
             {
                 "text": judged.text,
                 "due": judged.due,
+                "evidence_ref": judged.evidence_ref,
+                "observation_ref": observation_ref,
+                "supersedes_ref": judged.supersedes_ref,
+            },
+            TrustClass.MODEL_SUGGESTED,
+        )
+    return (
+        COMMITMENT_REJECTED,
+        {"reason_code": judged, **_candidate_diagnostics(candidate)},
+        TrustClass.MODEL_SUGGESTED,
+    )
+
+
+def _commitment_close_verdict(
+    candidate: object,
+    *,
+    observation_ref: str,
+    session_history: Mapping[str, object],
+) -> tuple[str, dict[str, object], TrustClass]:
+    """One close in, one event to record out — accepted or refused by name.
+
+    The same shape as `_commitment_verdict`: a pure function of the candidate,
+    the record ids the offer showed, and the matrix in `domain.commitment`.
+    Both outcomes are `MODEL_SUGGESTED`; the ledger keeps the verdict either way.
+    """
+
+    judged = judge_commitment_close(
+        candidate,
+        witnesses=_shown_commitment_references(observation_ref, session_history),
+        shown_commitments=_shown_commitment_ids(session_history),
+    )
+    if isinstance(judged, CommitmentClose):
+        return (
+            COMMITMENT_CLOSED,
+            {
+                "ref": judged.ref,
+                "outcome": judged.outcome,
                 "evidence_ref": judged.evidence_ref,
                 "observation_ref": observation_ref,
             },
@@ -2124,6 +2192,16 @@ async def start_and_supervise(
                 # proposed was refused" are different rows for the same reader.
                 event_type, payload, trust = _commitment_verdict(
                     step.intent.commitment,
+                    observation_ref=step.intent.observation_ref,
+                    session_history=mind.session_history,
+                )
+                await record(event_type, payload, source=EventSource.CORE, trust_class=trust)
+            if step.intent.close_commitment is not None:
+                # The ending half of slice B: a close names a row the resume packet
+                # showed and a reading the offer carried, and is recorded whether the
+                # gate accepted or refused it. The recorded row itself never moves.
+                event_type, payload, trust = _commitment_close_verdict(
+                    step.intent.close_commitment,
                     observation_ref=step.intent.observation_ref,
                     session_history=mind.session_history,
                 )

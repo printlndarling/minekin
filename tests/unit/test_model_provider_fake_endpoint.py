@@ -251,6 +251,7 @@ def decision_content(
     generation: int | None = GENERATION,
     arguments: Mapping[str, object] | None = None,
     commitment: object | None = None,
+    close_commitment: object | None = None,
 ) -> bytes:
     payload: dict[str, object] = {"skill_id": skill_id, "reason": reason}
     if arguments is not None:
@@ -259,6 +260,8 @@ def decision_content(
         payload["intent_generation"] = generation
     if commitment is not None:
         payload["commit"] = commitment
+    if close_commitment is not None:
+        payload["close_commitment"] = close_commitment
     return envelope(json.dumps(payload))
 
 
@@ -408,6 +411,41 @@ def test_a_commitment_the_answer_attached_rides_into_the_decision(
     assert shown_offer(endpoint.arrivals[0])["observation_ref"] == "obs-1042"
 
 
+def test_a_close_the_answer_attached_rides_into_the_decision(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    """The same road for a close: reply JSON -> parsed -> carried unjudged.
+
+    The reference names a commitment packet row, not the current observation,
+    so it stays exactly as the answer wrote it; the judging site decides whether
+    the packet really showed that row.
+    """
+
+    endpoint = serve(
+        Behavior(
+            body=decision_content(
+                "chop_tree",
+                "the cave errand is done",
+                close_commitment={
+                    "ref": "event-commitment-1",
+                    "outcome": "fulfilled",
+                    "evidence_ref": "obs-1042",
+                },
+            )
+        )
+    )
+    provider = OpenAICompatibleProvider(config_for(endpoint), environment())
+
+    answered = provider.decide(offer())
+
+    assert isinstance(answered, Decision)
+    assert answered.close_commitment == {
+        "ref": "event-commitment-1",
+        "outcome": "fulfilled",
+        "evidence_ref": "obs-1042",
+    }
+
+
 def test_a_reply_without_a_commitment_leaves_the_field_absent(
     serve: Callable[[Behavior], Endpoint],
 ) -> None:
@@ -418,6 +456,7 @@ def test_a_reply_without_a_commitment_leaves_the_field_absent(
 
     assert isinstance(answered, Decision)
     assert answered.commitment is None
+    assert answered.close_commitment is None
 
 
 def test_the_actor_context_travels_as_data_under_its_account_keys(

@@ -386,3 +386,15 @@ def test_the_prompt_names_the_session_history_keys_the_mind_builds(database: Pat
     named = set(re.findall(r"session_history\.([a-z_]+)", SYSTEM_PROMPT))
     assert named
     assert named <= set(resumed.session_history)
+
+
+def test_the_prompt_names_the_fields_that_change_a_commitment() -> None:
+    """A mechanism the prompt never mentions is one the model cannot use: the
+    answer vocabulary for closing a commitment and replacing one is pinned here
+    beside the key it cites."""
+
+    from minekin_core.adapters.model.openai_compatible import SYSTEM_PROMPT
+
+    assert "close_commitment" in SYSTEM_PROMPT
+    assert "supersedes" in SYSTEM_PROMPT
+    assert "session_history.commitments.records" in SYSTEM_PROMPT

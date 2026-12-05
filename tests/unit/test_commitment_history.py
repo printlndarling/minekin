@@ -25,6 +25,7 @@ from minekin_core.adapters.sqlite.commitment_history import (
 )
 from minekin_core.adapters.sqlite.connection import migrate
 from minekin_core.adapters.sqlite.session_log import (
+    COMMITMENT_CLOSED,
     COMMITMENT_RECORDED,
     COMMITMENT_REJECTED,
     SessionEventLog,
@@ -46,13 +47,14 @@ def _event(
     database: Path,
     *,
     event_type: str = COMMITMENT_RECORDED,
+    event_id: str | None = None,
     kin_id: str = "kin-one",
     run_id: str = "run-a",
     payload: dict[str, JsonValue] | None = None,
     trust_class: str = "MODEL_SUGGESTED",
     source: str = "CORE",
     corrupt: bool = False,
-) -> None:
+) -> str:
     default: dict[str, JsonValue] = {
         "text": "come back to the cave",
         "due": "before the next night",
@@ -61,6 +63,11 @@ def _event(
     }
     body: dict[str, JsonValue] = payload if payload is not None else default
     digest = "0" * 64 if corrupt else payload_digest(body)
+    identifier = (
+        event_id
+        if event_id is not None
+        else f"event-{abs(hash((run_id, event_type, json.dumps(body)))) % 10**12}"
+    )
     with sqlite3.connect(database) as connection:
         connection.execute(
             "INSERT INTO event(event_id,event_type,schema_version,kin_id,run_id,sequence,"
@@ -69,7 +76,7 @@ def _event(
             "VALUES (?, ?, 1, ?, ?, '1', 'test', 0, "
             "'2026-10-07T00:00:00+00:00', ?, ?, ?, ?)",
             (
-                f"event-{abs(hash((run_id, event_type, json.dumps(body)))) % 10**12}",
+                identifier,
                 event_type,
                 kin_id,
                 run_id,
@@ -79,6 +86,35 @@ def _event(
                 digest,
             ),
         )
+    return identifier
+
+
+def _close_event(
+    database: Path,
+    *,
+    ref: str,
+    event_id: str | None = None,
+    outcome: str = "fulfilled",
+    run_id: str = "run-close",
+    trust_class: str = "MODEL_SUGGESTED",
+    source: str = "CORE",
+    corrupt: bool = False,
+) -> str:
+    return _event(
+        database,
+        event_type=COMMITMENT_CLOSED,
+        event_id=event_id,
+        run_id=run_id,
+        payload={
+            "ref": ref,
+            "outcome": outcome,
+            "evidence_ref": "tick=700;generation=4",
+            "observation_ref": "tick=700;generation=4",
+        },
+        trust_class=trust_class,
+        source=source,
+        corrupt=corrupt,
+    )
 
 
 @pytest.mark.parametrize(
@@ -127,7 +163,7 @@ def test_recorded_commitments_read_back_newest_first_with_their_sources(tmp_path
     packet = read_unfinished_commitments(database, kin_id="kin-one")
 
     assert packet["status"] == "found"
-    assert packet["retriever_version"] == "commitments-v1"
+    assert packet["retriever_version"] == "commitments-v2"
     assert packet["reading_rule"] == "remembered_intent_revalidate"
     records = cast("list[dict[str, object]]", packet["records"])
     assert [record["run_id"] for record in records] == ["run-new", "run-old"]
@@ -260,3 +296,87 @@ def test_a_commitment_written_through_the_real_writer_reads_back_after_a_restart
     assert records[0]["trust_class"] == "MODEL_SUGGESTED"
     assert records[0]["text"] == "come back to the cave"
     assert records[0]["due"] == "before the next night"
+
+
+def test_a_closed_commitment_is_no_longer_carried_as_unfinished(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    kept = _event(database, event_id="event-kept", run_id="run-kept")
+    done = _event(database, event_id="event-done", run_id="run-done")
+    _close_event(database, ref=done)
+
+    packet = read_unfinished_commitments(database, kin_id="kin-one")
+
+    assert packet["retriever_version"] == "commitments-v2"
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["event_id"] for record in records] == [kept]
+    assert packet["records_omitted_within_scan"] == 0
+    assert packet["skipped_unreadable"] == 0
+
+
+def test_a_replaced_commitment_yields_to_the_one_that_replaced_it(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    old = _event(database, event_id="event-old", run_id="run-old")
+    _event(
+        database,
+        event_id="event-new",
+        run_id="run-new",
+        payload={
+            "text": "return to the cave at dawn",
+            "due": "",
+            "evidence_ref": "tick=700;generation=4",
+            "observation_ref": "tick=700;generation=4",
+            "supersedes_ref": old,
+        },
+    )
+
+    packet = read_unfinished_commitments(database, kin_id="kin-one")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["event_id"] for record in records] == ["event-new"]
+    assert packet["skipped_unreadable"] == 0
+
+
+def test_a_close_row_that_does_not_survive_its_own_checks_closes_nothing(
+    tmp_path: Path,
+) -> None:
+    """A close is a second remote-text writer, so it gets the same checks as the
+    record it closes: a corrupt digest, another writer's source, or a trust label
+    the judging site never uses cannot shorten the unfinished list."""
+
+    database = _database(tmp_path)
+    open_event = _event(database, event_id="event-open", run_id="run-open")
+    _close_event(
+        database, ref=open_event, event_id="close-bad-digest", run_id="run-c1", corrupt=True
+    )
+    _close_event(
+        database,
+        ref=open_event,
+        event_id="close-wrong-source",
+        run_id="run-c2",
+        source="BRIDGE",
+    )
+    _close_event(
+        database,
+        ref=open_event,
+        event_id="close-wrong-trust",
+        run_id="run-c3",
+        trust_class="UNTRUSTED_WORLD_CONTENT",
+    )
+
+    packet = read_unfinished_commitments(database, kin_id="kin-one")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["event_id"] for record in records] == [open_event]
+    assert packet["skipped_unreadable"] == 3
+
+
+def test_a_close_of_something_the_scan_did_not_record_changes_nothing(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    open_event = _event(database, event_id="event-open", run_id="run-open")
+    _close_event(database, ref="event-not-a-commitment")
+
+    packet = read_unfinished_commitments(database, kin_id="kin-one")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert [record["event_id"] for record in records] == [open_event]
+    assert packet["skipped_unreadable"] == 0

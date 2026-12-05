@@ -144,7 +144,12 @@ SYSTEM_PROMPT: str = (
     '<one short sentence>, "intent_generation": <the number the request carried>}. Only when '
     'this decision creates a durable intention worth keeping across sessions, add "commit": '
     '{"text": <one sentence>, "due": <optional>, "evidence_ref": <observation_ref or a '
-    "reference the request showed>} — otherwise omit the field entirely."
+    "reference the request showed>}; when that intention replaces one the request showed "
+    'under session_history.commitments.records, add "supersedes": <that record\'s event_id> '
+    "inside the same object. When this decision fulfils or abandons a commitment the request "
+    'showed under session_history.commitments.records, add "close_commitment": {"ref": '
+    '<that record\'s event_id>, "outcome": "fulfilled" or "abandoned", "evidence_ref": '
+    "<observation_ref or a reference the request showed>}. Otherwise omit both fields entirely."
 )
 
 
@@ -491,6 +496,9 @@ class OpenAICompatibleProvider:
             # `domain.commitment`'s job, not this layer's — the adapter neither drops
             # a malformed candidate nor keeps a well-shaped one; it delivers both.
             commitment=read.choice.get("commit"),
+            # A close rides the same road as a commitment: carried as written, judged
+            # by `domain.commitment` at the session layer, never dropped here.
+            close_commitment=read.choice.get("close_commitment"),
             # The key this call put on the wire, handed to the gate so a proxy that echoed it
             # back inside the completion has it removed before anything in Core holds the text.
             secrets=() if key is None else (key,),

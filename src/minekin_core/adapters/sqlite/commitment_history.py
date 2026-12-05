@@ -7,10 +7,11 @@ to remember it. The writer is the judging site (`commitment.judge_commitment_can
 plus the session layer's own event), so this reader never judges; it carries, with
 references, and refuses to invent.
 
-"Unfinished" is currently every recorded commitment, and the docstring says so on
-purpose: nothing writes a completion yet, so a filter here would be an inference.
-When completion exists it lands as its own event type beside `CommitmentRecorded`
-and the filter arrives with it — history is never rewritten to make a list shorter.
+"Unfinished" is derived, never stored as a mutable column: a recorded row is
+unfinished unless a valid `CommitmentClosed` row names it, or a newer recorded row
+names it in `supersedes_ref`. Both exclusions are read from the same ledger and
+leave the original rows where they were; history is never rewritten to make the
+list shorter.
 """
 
 from __future__ import annotations
@@ -21,8 +22,9 @@ from pathlib import Path
 from typing import cast
 
 from minekin_core.adapters.sqlite.connection import connect_reader
-from minekin_core.adapters.sqlite.session_log import COMMITMENT_RECORDED
+from minekin_core.adapters.sqlite.session_log import COMMITMENT_CLOSED, COMMITMENT_RECORDED
 from minekin_core.application.ports.event_store import JsonValue, payload_digest
+from minekin_core.domain.commitment import CLOSE_OUTCOMES
 from minekin_core.domain.errors import MinekinError
 from minekin_core.domain.events import EventSource, TrustClass
 
@@ -54,7 +56,7 @@ def read_unfinished_commitments(
     """
 
     packet: dict[str, object] = {
-        "retriever_version": "commitments-v1",
+        "retriever_version": "commitments-v2",
         "status": "not_retrieved",
         "freshness": "historical",
         # The reading rule the offer's discipline is written against: a remembered
@@ -73,29 +75,45 @@ def read_unfinished_commitments(
         connection = connect_reader(database)
         try:
             rows = connection.execute(
-                "SELECT position,event_id,run_id,observed_at_utc,source,trust_class,"
+                "SELECT position,event_id,event_type,run_id,observed_at_utc,source,trust_class,"
                 "substr(payload_json,1,4097) AS payload_json,payload_hash "
-                "FROM event WHERE kin_id=? AND event_type=? "
+                "FROM event WHERE kin_id=? AND event_type IN (?,?) "
                 "ORDER BY position DESC LIMIT ?",
-                (kin_id, COMMITMENT_RECORDED, SCAN_LIMIT),
+                (kin_id, COMMITMENT_RECORDED, COMMITMENT_CLOSED, SCAN_LIMIT),
             ).fetchall()
         finally:
             connection.close()
     except (sqlite3.Error, MinekinError, OSError):
         packet["status"] = "ledger_unavailable"
         return packet
-    records: list[dict[str, object]] = []
+    recorded: list[tuple[dict[str, object], str]] = []
+    ended: set[str] = set()
     skipped = 0
-    omitted = 0
     for row in rows:
+        if row["event_type"] == COMMITMENT_CLOSED:
+            closed = _closed_reference(row)
+            if closed is None:
+                skipped += 1
+                continue
+            ended.add(closed)
+            continue
         decoded = _record(row)
         if decoded is None:
             skipped += 1
             continue
+        record, supersedes_ref = decoded
+        recorded.append((record, supersedes_ref))
+        if supersedes_ref:
+            ended.add(supersedes_ref)
+    records: list[dict[str, object]] = []
+    omitted = 0
+    for record, _ in recorded:
+        if record["event_id"] in ended:
+            continue
         if len(records) >= limit:
             omitted += 1
             continue
-        records.append(decoded)
+        records.append(record)
     packet["records"] = records
     packet["records_omitted_within_scan"] = omitted
     packet["skipped_unreadable"] = skipped
@@ -104,13 +122,8 @@ def read_unfinished_commitments(
     return packet
 
 
-def _record(row: sqlite3.Row) -> dict[str, object] | None:
-    """One bounded record with its reference, or None for a row not carried.
-
-    The checks are the ledger's own: bounded payload, digest match, and only the
-    fields this packet promises, each held to a length. Free text is clipped with
-    an ellipsis rather than rejected — a long intention is still an intention.
-    """
+def _checked_payload(row: sqlite3.Row) -> dict[str, JsonValue] | None:
+    """The checks both commitment rows share: writer, digest, and a JSON object."""
 
     # Core is the judging writer. Accepted remote text remains MODEL_SUGGESTED:
     # its digest must not promote player testimony or another writer's row.
@@ -129,37 +142,74 @@ def _record(row: sqlite3.Row) -> dict[str, object] | None:
         payload = cast("dict[str, JsonValue]", value)
         if payload_digest(payload) != row["payload_hash"]:
             return None
-        fields: dict[str, str] = {}
-        for key in ("text", "due", "evidence_ref", "observation_ref"):
-            field = payload.get(key, "")
-            if not isinstance(field, str):
-                return None
-            fields[key] = field
-        if not fields["text"] or not fields["evidence_ref"]:
-            return None
-        carried_text = (
-            fields["text"]
-            if len(fields["text"]) <= MAX_TEXT_CARRY_CHARS
-            else fields["text"][: MAX_TEXT_CARRY_CHARS - 1] + "…"
-        )
-        carried_due = (
-            fields["due"]
-            if len(fields["due"]) <= MAX_DUE_CARRY_CHARS
-            else fields["due"][: MAX_DUE_CARRY_CHARS - 1] + "…"
-        )
-        for key in ("evidence_ref", "observation_ref"):
-            if len(fields[key]) > MAX_REF_CHARS:
-                return None
-        for key in ("event_id", "run_id"):
-            reference = row[key]
-            if reference is not None and (not isinstance(reference, str) or len(reference) > 128):
-                return None
-        when = row["observed_at_utc"]
-        if not isinstance(when, str) or len(when) > 40:
-            return None
     except (TypeError, ValueError, UnicodeError):
         return None
-    return {
+    return payload
+
+
+def _closed_reference(row: sqlite3.Row) -> str | None:
+    """The recorded event a close ends, or None for a close not carried forward.
+
+    Only the reference is returned; the outcome stays in the ledger for a later
+    reader. The payload must still be the shape the judging site writes — an
+    outcome outside the two words is a malformed row, not a close.
+    """
+
+    payload = _checked_payload(row)
+    if payload is None:
+        return None
+    ref = payload.get("ref", "")
+    outcome = payload.get("outcome", "")
+    evidence = payload.get("evidence_ref", "")
+    if not isinstance(ref, str) or not ref or len(ref) > MAX_REF_CHARS:
+        return None
+    if not isinstance(outcome, str) or outcome not in CLOSE_OUTCOMES:
+        return None
+    if not isinstance(evidence, str) or not evidence:
+        return None
+    return ref
+
+
+def _record(row: sqlite3.Row) -> tuple[dict[str, object], str] | None:
+    """One bounded record and the row it replaces, or None for a row not carried.
+
+    The checks are the ledger's own: bounded payload, digest match, and only the
+    fields this packet promises, each held to a length. Free text is clipped with
+    an ellipsis rather than rejected — a long intention is still an intention.
+    """
+
+    payload = _checked_payload(row)
+    if payload is None:
+        return None
+    fields: dict[str, str] = {}
+    for key in ("text", "due", "evidence_ref", "observation_ref", "supersedes_ref"):
+        field = payload.get(key, "")
+        if not isinstance(field, str):
+            return None
+        fields[key] = field
+    if not fields["text"] or not fields["evidence_ref"]:
+        return None
+    carried_text = (
+        fields["text"]
+        if len(fields["text"]) <= MAX_TEXT_CARRY_CHARS
+        else fields["text"][: MAX_TEXT_CARRY_CHARS - 1] + "…"
+    )
+    carried_due = (
+        fields["due"]
+        if len(fields["due"]) <= MAX_DUE_CARRY_CHARS
+        else fields["due"][: MAX_DUE_CARRY_CHARS - 1] + "…"
+    )
+    for key in ("evidence_ref", "observation_ref", "supersedes_ref"):
+        if len(fields[key]) > MAX_REF_CHARS:
+            return None
+    for key in ("event_id", "run_id"):
+        reference = row[key]
+        if reference is not None and (not isinstance(reference, str) or len(reference) > 128):
+            return None
+    when = row["observed_at_utc"]
+    if not isinstance(when, str) or len(when) > 40:
+        return None
+    record: dict[str, object] = {
         "event_id": row["event_id"],
         "event_position": row["position"],
         "run_id": row["run_id"],
@@ -171,3 +221,4 @@ def _record(row: sqlite3.Row) -> dict[str, object] | None:
         "evidence_ref": fields["evidence_ref"],
         "observation_ref": fields["observation_ref"],
     }
+    return record, fields["supersedes_ref"]

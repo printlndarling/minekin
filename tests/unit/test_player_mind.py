@@ -695,6 +695,29 @@ def test_a_commitment_the_model_attached_rides_with_the_intent_it_became() -> No
     assert intent.commitment == candidate
 
 
+def test_a_close_the_model_attached_rides_with_the_intent_it_became() -> None:
+    candidate = {
+        "ref": "event-commitment-1",
+        "outcome": "fulfilled",
+        "evidence_ref": "tick=120;generation=1",
+    }
+    mind, _ = mind_with(
+        Decision(
+            skill_id="use_target",
+            reason="use what is in view",
+            intent_generation=1,
+            close_commitment=candidate,
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    intent = mind.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
+
+    assert intent.kind is MindDecisionKind.INTENT
+    assert intent.source == DECISION_FROM_MODEL
+    assert intent.close_commitment == candidate
+
+
 def test_a_commitment_never_rides_a_refused_answer_or_a_rule_step() -> None:
     """Two ways a suggestion must die with its carrier: the answer was refused (so the
     intention was never this Kin's to keep), or no answer existed at all — the rule
@@ -707,18 +730,21 @@ def test_a_commitment_never_rides_a_refused_answer_or_a_rule_step() -> None:
             reason="why not",
             intent_generation=1,
             commitment={"text": "come back later", "evidence_ref": "tick=120;generation=1"},
+            close_commitment={"ref": "event-1", "outcome": "abandoned", "evidence_ref": "x"},
         ),
         policy=DecisionPolicy.MODEL,
     )
     refused_intent = refused.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
     assert refused_intent.kind is MindDecisionKind.HOLD
     assert refused_intent.commitment is None
+    assert refused_intent.close_commitment is None
 
     ruled, _ = mind_with()
     ruled_intent = ruled.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
     assert ruled_intent.kind is MindDecisionKind.INTENT
     assert ruled_intent.source == DECISION_FROM_LOCAL
     assert ruled_intent.commitment is None
+    assert ruled_intent.close_commitment is None
 
 
 def test_the_summary_carries_recent_chat_attributed_and_stays_silent_when_quiet() -> None:

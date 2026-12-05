@@ -1247,6 +1247,9 @@ class MindIntent:
     #: refused answer or a rule step: an intention suggested by a decision this side would
     #: not run is not an intention of this Kin.
     commitment: object | None = None
+    #: The close the honoured model answer attached, carried beside the commitment under
+    #: the same rule: only an answer this side would run may end one of its intentions.
+    close_commitment: object | None = None
 
     @property
     def skill(self) -> str:
@@ -1875,6 +1878,7 @@ class PlayerMind:
         reason = ""
         arguments: Mapping[str, object] = {}
         commitment: object | None = None
+        close_commitment: object | None = None
         needs = self._needs(reading)
         skill: str = ""
         source: str = ""
@@ -1903,10 +1907,11 @@ class PlayerMind:
                         answer.reason[:MAX_REASON_CHARS],
                     )
                     arguments = honoured_arguments
-                    # Only an honoured answer's suggestion travels: the gate refuses its
+                    # Only an honoured answer's suggestions travel: the gate refuses their
                     # content later by name, but a decision this side would not run never
                     # gets to be an intention in the first place.
                     commitment = answer.commitment
+                    close_commitment = answer.close_commitment
             elif isinstance(answer, Decision):
                 refusal = UnavailableReason.DECISION_OUT_OF_BOUNDS.value
             else:
@@ -1979,6 +1984,7 @@ class PlayerMind:
             model_refusal=refusal,
             arguments=honoured,
             commitment=commitment,
+            close_commitment=close_commitment,
             persona_context_ref=(
                 str(self.persona.decision_context()["manifest_sha256"])
                 if source == DECISION_FROM_MODEL and self.persona is not None

@@ -86,10 +86,13 @@ SKILL_STEP_RECORDED = "SkillStepRecorded"
 AUTONOMOUS_RUN_HALTED = "AutonomousRunHalted"
 PLAYER_STATE_OBSERVED = "PlayerStateObserved"
 #: One commitment candidate the judging site accepted: an intention the Kin keeps, with
-#: the reference it cited. Its own event rather than a table because nothing closes a
-#: commitment yet — when completion exists it will be another row beside this one, and
-#: the reader derives "unfinished" rather than a mutable column rewriting history.
+#: the reference it cited. Its own event rather than a table, and a revision is another
+#: row of this same type naming what it replaced (`supersedes_ref`), so history is never
+#: rewritten to make a list shorter.
 COMMITMENT_RECORDED = "CommitmentRecorded"
+#: One accepted close, naming the recorded row it ends and the reading that showed it.
+#: The reader subtracts these from the unfinished list; the recorded row stays where it was.
+COMMITMENT_CLOSED = "CommitmentClosed"
 #: The same candidate refused, by name, with bounded diagnostics and no raw text: a
 #: refusal is worth a row for the same reason a stop is — the reader of a run that
 #: promised itself nothing should see whether nothing was proposed or everything was.
@@ -137,6 +140,7 @@ SESSION_EVENT_TYPES = frozenset(
         AUTONOMOUS_RUN_HALTED,
         PLAYER_STATE_OBSERVED,
         COMMITMENT_RECORDED,
+        COMMITMENT_CLOSED,
         COMMITMENT_REJECTED,
         PLAYER_CHAT_OBSERVED,
         PLAYER_CHAT_OMITTED,
