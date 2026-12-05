@@ -70,6 +70,7 @@ from minekin_core.domain.daylight import time_of_day
 from minekin_core.domain.decision_policy import DecisionPolicy
 from minekin_core.domain.goal_spec import Milestone
 from minekin_core.domain.model_access import (
+    MAX_ACTOR_CONTEXT,
     MAX_REASON_CHARS,
     CostLedger,
     Decision,
@@ -1837,12 +1838,26 @@ class PlayerMind:
         actor_context: dict[str, object] = {}
         if self.actor_history is not None:
             own_account = canonical_account_id(self.own_account_id)
-            for message in reading.chat:
-                if not message.sender_id or message.sender_id in actor_context:
+            # The request has room for a bounded number of accounts. A busy drain
+            # can name more, and the request constructor refuses the overflow;
+            # keep the newest speakers, whose lines the reply is answering, and
+            # count the rest instead of losing the decision.
+            speakers: list[str] = []
+            seen_speakers: set[str] = set()
+            for message in reversed(reading.chat):
+                key = message.sender_id
+                if not key or key in seen_speakers:
                     continue
-                if own_account and canonical_account_id(message.sender_id) == own_account:
+                if own_account and canonical_account_id(key) == own_account:
                     continue
-                actor_context[message.sender_id] = dict(self.actor_history(message.sender_id))
+                seen_speakers.add(key)
+                speakers.append(key)
+            kept = speakers[:MAX_ACTOR_CONTEXT]
+            if len(speakers) > len(kept):
+                summary["actor_context_omitted"] = len(speakers) - len(kept)
+            # Back to arrival order for the mapping the model reads.
+            for key in reversed(kept):
+                actor_context[key] = dict(self.actor_history(key))
         request = DecisionRequest(
             observation_ref=observation_ref(reading),
             needs=self._needs(reading),

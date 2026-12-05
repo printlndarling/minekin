@@ -65,6 +65,7 @@ from minekin_core.application.player_mind import (
 from minekin_core.domain.decision_policy import decision_policy_from_environment
 from minekin_core.domain.goal_spec import Milestone
 from minekin_core.domain.model_access import (
+    MAX_ACTOR_CONTEXT,
     CallOutcome,
     CostLedger,
     Decision,
@@ -808,6 +809,147 @@ def test_a_speaking_accounts_history_rides_the_next_request_by_its_key() -> None
     bare.next_intent(replace(reading(aim=block_aim(), items=((0, PLANKS, 5),)), chat=subject.chat))
     bare_provider = cast("ScriptedProvider", bare.provider)
     assert bare_provider.requests[0].actor_context == {}
+
+
+def test_a_drain_with_more_speakers_than_the_request_holds_reports_the_rest() -> None:
+    """A busy drain must not break the decision, and a missing history must not
+    read as "said nothing".
+
+    The request carries history for at most eight speaking accounts. Nine keyed
+    speakers in one drain used to raise inside the request constructor, losing
+    the whole decision. The newest eight now keep their history, the rest are
+    counted in the summary, and every line still reaches recent_chat — the
+    omitted packet is unknown, not empty.
+    """
+
+    asked: list[str] = []
+
+    def lookup(sender_id: str) -> dict[str, object]:
+        asked.append(sender_id)
+        return {"status": "found", "records": [{"text": sender_id, "sender": sender_id}]}
+
+    provider = ScriptedProvider(
+        Decision(skill_id="use_target", reason="use what is in view", intent_generation=1)
+    )
+    mind = mind_for(
+        provider,
+        CostLedger(run_cost_cap=CAP),
+        kin_id="kin-01",
+        goal=GOAL,
+        policy=DecisionPolicy.MODEL,
+        actor_history=lookup,
+    )
+    total = MAX_ACTOR_CONTEXT + 1
+    subject = replace(
+        reading(aim=block_aim(), items=((0, PLANKS, 5),)),
+        chat=tuple(
+            ChatMessageValue(
+                game_tick=100 + index,
+                sender=f"P{index}",
+                text=f"line {index}",
+                sender_id=f"key-{index}",
+            )
+            for index in range(total)
+        ),
+    )
+
+    mind.next_intent(subject)
+
+    request = provider.requests[0]
+    # The newest ones keep their packet; the oldest speaker's history is the
+    # one left out, and the count says so.
+    assert set(request.actor_context) == {f"key-{index}" for index in range(1, total)}
+    assert set(asked) == {f"key-{index}" for index in range(1, total)}
+    assert request.observation_summary["actor_context_omitted"] == 1
+    recent = cast("list[dict[str, object]]", request.observation_summary["recent_chat"])
+    assert len(recent) == total
+
+
+def test_a_drain_at_the_bound_reports_no_omission() -> None:
+    provider = ScriptedProvider(
+        Decision(skill_id="use_target", reason="use what is in view", intent_generation=1)
+    )
+    mind = mind_for(
+        provider,
+        CostLedger(run_cost_cap=CAP),
+        kin_id="kin-01",
+        goal=GOAL,
+        policy=DecisionPolicy.MODEL,
+        actor_history=lambda sender_id: {"status": "found", "records": []},
+    )
+    subject = replace(
+        reading(aim=block_aim(), items=((0, PLANKS, 5),)),
+        chat=tuple(
+            ChatMessageValue(
+                game_tick=100 + index,
+                sender=f"P{index}",
+                text=f"line {index}",
+                sender_id=f"key-{index}",
+            )
+            for index in range(MAX_ACTOR_CONTEXT)
+        ),
+    )
+
+    mind.next_intent(subject)
+
+    request = provider.requests[0]
+    assert len(request.actor_context) == MAX_ACTOR_CONTEXT
+    assert "actor_context_omitted" not in request.observation_summary
+
+
+def test_unkeyed_lines_and_the_kins_echo_do_not_use_up_a_speakers_slot() -> None:
+    """The count is over speaking accounts with a stable key, not chat rows.
+
+    An unkeyed line has nobody stable to look up, and the Kin's own echoed line
+    is not a person to ask about; neither may push a real speaker out or be
+    counted as omitted.
+    """
+
+    total = MAX_ACTOR_CONTEXT + 1
+    provider = ScriptedProvider(
+        Decision(skill_id="use_target", reason="use what is in view", intent_generation=1)
+    )
+    mind = mind_for(
+        provider,
+        CostLedger(run_cost_cap=CAP),
+        kin_id="kin-01",
+        goal=GOAL,
+        policy=DecisionPolicy.MODEL,
+        actor_history=lambda sender_id: {"status": "found", "records": []},
+        own_account_id="f84c6a79-0a4e-45e0-879b-cd49ebd4c4e2",
+    )
+    chat = (
+        ChatMessageValue(
+            game_tick=90,
+            sender="minekin",
+            text="hello",
+            sender_id="f84c6a790a4e45e0879bcd49ebd4c4e2",
+        ),
+        ChatMessageValue(game_tick=91, sender="Bo", text="unkeyed", sender_id=""),
+        *(
+            ChatMessageValue(
+                game_tick=100 + index,
+                sender=f"P{index}",
+                text=f"line {index}",
+                sender_id=f"key-{index}",
+            )
+            for index in range(total)
+        ),
+    )
+    subject = replace(reading(aim=block_aim(), items=((0, PLANKS, 5),)), chat=chat)
+
+    mind.next_intent(subject)
+
+    request = provider.requests[0]
+    assert set(request.actor_context) == {f"key-{index}" for index in range(1, total)}
+    assert request.observation_summary["actor_context_omitted"] == 1
+
+
+def test_the_model_is_told_that_an_omitted_history_is_unknown_not_empty() -> None:
+    from minekin_core.adapters.model.openai_compatible import SYSTEM_PROMPT
+
+    assert "actor_context_omitted" in SYSTEM_PROMPT
+    assert "unknown, not empty" in SYSTEM_PROMPT
 
 
 def test_the_kins_own_echoed_line_is_marked_and_never_becomes_an_actor_to_ask_about() -> None:

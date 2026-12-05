@@ -107,6 +107,11 @@ MAX_REASON_CHARS: Final = 400
 #: not that, and it is also the prompt a remote endpoint gets.
 MAX_FEASIBLE_SKILLS: Final = 64
 
+#: How many speaking accounts one request may carry history for. A drain can name
+#: more; the mind keeps the newest and reports the rest rather than letting the
+#: request constructor raise the whole decision away.
+MAX_ACTOR_CONTEXT: Final = 8
+
 #: Loopback spellings a plain-`http` base URL may use. A name ending in `.localhost` is
 #: included because resolution there is the stub resolver's promise rather than a fact
 #: checkable from here, and `127.0.0.0/8` is one block rather than one address.
@@ -564,8 +569,8 @@ class DecisionRequest:
             raise ValueError("the feasible set cannot contain an unnamed skill")
         if any(urgency < 0 for urgency in self.needs.values()):
             raise ValueError("need urgency cannot be negative")
-        if len(self.actor_context) > 8:
-            raise ValueError("actor context is bounded at 8 speaking accounts")
+        if len(self.actor_context) > MAX_ACTOR_CONTEXT:
+            raise ValueError(f"actor context is bounded at {MAX_ACTOR_CONTEXT} speaking accounts")
 
 
 @dataclass(frozen=True, slots=True)
