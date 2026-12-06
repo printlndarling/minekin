@@ -38,6 +38,59 @@ export function goalSourceNote(goal: GoalInfo): string {
   return `下次运行使用的目标里，${fields.join("、")}来自启动环境；同一项以启动环境为准，配置页只改保存的设置。`;
 }
 
+export type GoalErrorKind = "load" | "environment" | "goal";
+
+/**
+ * The three read failures in the operator's words, each tied to the field it came
+ * from. The task page and the mind page keep their own styling and test ids, but
+ * this sentence-to-field mapping has one definition so the two pages cannot name
+ * different sources for the same document.
+ */
+export function goalErrorNotes(
+  goal: GoalInfo,
+): readonly { readonly kind: GoalErrorKind; readonly text: string }[] {
+  const notes: { kind: GoalErrorKind; text: string }[] = [];
+  if (goal.loadError !== null) {
+    notes.push({
+      kind: "load",
+      text: `保存的目标设置读不出来：${goal.loadError}。下次运行无法确定目标，配置页保存一份干净的设置后重读。`,
+    });
+  }
+  if (goal.environmentError !== null) {
+    notes.push({
+      kind: "environment",
+      text: `启动环境文件读不出来：${goal.environmentError}。下次运行无法确定目标，修正或移除该文件后重读。`,
+    });
+  }
+  if (goal.goalError !== null) {
+    notes.push({
+      kind: "goal",
+      text: `启动环境与保存设置合并后的目标无法使用：${goal.goalError}。下次运行无法确定目标，修正后重读。`,
+    });
+  }
+  return notes;
+}
+
+export function GoalErrorNotes({
+  goal,
+  testIdPrefix,
+  className,
+}: {
+  readonly goal: GoalInfo;
+  readonly testIdPrefix: string;
+  readonly className: string | undefined;
+}) {
+  return (
+    <>
+      {goalErrorNotes(goal).map((note) => (
+        <p key={note.kind} className={className} data-testid={`${testIdPrefix}-${note.kind}-error`}>
+          {note.text}
+        </p>
+      ))}
+    </>
+  );
+}
+
 export function goalIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
   const at = Date.parse(observedAt);
   if (Number.isNaN(at)) return true;
@@ -93,23 +146,7 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
 
       {goal === null ? null : (
         <>
-          {goal.loadError !== null ? (
-            <p className={styles.loadError} data-testid="goal-load-error">
-              保存的目标设置读不出来：{goal.loadError}。下次运行无法确定目标，配置页保存一份干净的设置后重读。
-            </p>
-          ) : null}
-
-          {goal.environmentError !== null ? (
-            <p className={styles.loadError} data-testid="goal-environment-error">
-              启动环境文件读不出来：{goal.environmentError}。下次运行无法确定目标，修正或移除该文件后重读。
-            </p>
-          ) : null}
-
-          {goal.goalError !== null ? (
-            <p className={styles.loadError} data-testid="goal-goal-error">
-              启动环境与保存设置合并后的目标无法使用：{goal.goalError}。下次运行无法确定目标，修正后重读。
-            </p>
-          ) : null}
+          <GoalErrorNotes goal={goal} testIdPrefix="goal" className={styles.loadError} />
 
           <p className={styles.freshness} data-testid="goal-freshness">
             {goalIsStale(goal.observedAt, goal.staleAfterMs, nowMs)
