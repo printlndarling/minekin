@@ -33,6 +33,10 @@ import {
   type CommitmentMemory,
   type CommitmentRecord,
   type IdentityInfo,
+  type InputRelease,
+  type LastSessionMemory,
+  type LastSessionRecord,
+  type LastSessionStatus,
   type MemoryInfo,
   type MemoryPacketStatus,
   type MemoryTrustClass,
@@ -55,6 +59,7 @@ import {
   type RecipeCoverageInfo,
   type RecipeIngredient,
   type RecipeRow,
+  type RecordedSessionPhase,
   type ResumeRequest,
   type SelfState,
   type SessionControlInfo,
@@ -1589,6 +1594,42 @@ const PLACE_RUN_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const PLACES_ABSENT_GAP =
   "本次读数来自早于地点成员的 Gateway 字节，未携带地点记录，不能据此判断 Kin 有没有去过哪里。";
 
+const LAST_SESSION_STATUSES: readonly LastSessionStatus[] = [
+  "found",
+  "not_retrieved",
+  "invalid_record",
+  "ledger_missing",
+  "ledger_unavailable",
+];
+const RECORDED_SESSION_PHASES: readonly RecordedSessionPhase[] = [
+  "STOPPED",
+  "PREPARING",
+  "STARTING_CLIENT",
+  "WAITING_BRIDGE",
+  "HANDSHAKING",
+  "READY_MENU",
+  "CONNECTING",
+  "JOINED_UNVERIFIED",
+  "PLAYABLE",
+  "STOPPING",
+  "FAILED",
+];
+const INPUT_RELEASES: readonly InputRelease[] = [
+  "nothing_held",
+  "released_recorded",
+  "not_released",
+  "unknown",
+];
+const LAST_SESSION_APPLICABILITIES = ["same_profile", "different_profile", "unknown"] as const;
+const LAST_SESSION_WORLD_IDENTITIES = ["unconfirmed", "unknown"] as const;
+const LAST_SESSION_WORLD_REASONS = [
+  "current_profile_unnamed",
+  "profile_is_not_a_save_key",
+  "different_profile",
+] as const;
+const LAST_SESSION_ABSENT_GAP =
+  "本次读数来自早于上次会话成员的 Gateway 字节，未携带上次会话记录，不能据此判断 Kin 有没有启动过会话。";
+
 //: The exact key sets the three readers emit. A row carrying anything else is a mismatch:
 //: memory is not a place where another meaning (a permission, a preference, a world fact)
 //: may ride along under a name this panel would render as the Kin's own record.
@@ -1626,6 +1667,18 @@ const PLACE_KEYS = [
   "skill",
   "result",
   "place",
+  "server_profile_id",
+] as const;
+const LAST_SESSION_KEYS = [
+  "event_id",
+  "event_position",
+  "run_id",
+  "session_id",
+  "observed_at_utc",
+  "source",
+  "trust_class",
+  "last_recorded_phase",
+  "input_release",
   "server_profile_id",
 ] as const;
 
@@ -2233,6 +2286,202 @@ function parsePlacePacket(raw: unknown, path: string, issues: string[]): PlaceMe
   };
 }
 
+/**
+ * A reference the reader may carry as null (an older row that recorded none).
+ * `undefined` is the refusal, so "allowed to be absent" and "present but wrong"
+ * cannot be confused by the caller.
+ */
+function parseLastSessionReference(
+  value: unknown,
+  path: string,
+  name: string,
+  issues: string[],
+): string | null | undefined {
+  if (value === null) return null;
+  const text = asString(value);
+  if (text === null || !PLACE_RUN_ID.test(text)) {
+    issues.push(`${path}.${name}: 缺失或不是引用形状`);
+    return undefined;
+  }
+  return text;
+}
+
+function parseLastSessionRecord(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): LastSessionRecord | null {
+  const rec = memoryRow(raw, path, issues, LAST_SESSION_KEYS);
+  if (rec === null) return null;
+
+  const eventId = parseLastSessionReference(rec.event_id, path, "event_id", issues);
+  const eventPosition = asInteger(rec.event_position);
+  if (eventPosition === null || eventPosition < 1) {
+    issues.push(`${path}.event_position: 缺失或不是正整数`);
+  }
+  const runId = parseLastSessionReference(rec.run_id, path, "run_id", issues);
+  const sessionId = parseLastSessionReference(rec.session_id, path, "session_id", issues);
+  const observedAtUtc = asString(rec.observed_at_utc);
+  if (
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc)
+  ) {
+    issues.push(`${path}.observed_at_utc: 缺失或不是带时区的时刻`);
+  }
+  if (rec.source !== "CORE") {
+    issues.push(`${path}.source: 会话记录的写者必须是 CORE`);
+  }
+  if (rec.trust_class !== "CORE") {
+    issues.push(`${path}.trust_class: 会话记录必须由 CORE 判定并记录`);
+  }
+  const phase = oneOf(rec.last_recorded_phase, RECORDED_SESSION_PHASES);
+  if (phase === null) {
+    issues.push(`${path}.last_recorded_phase: 未知取值`);
+  }
+  const inputRelease = oneOf(rec.input_release, INPUT_RELEASES);
+  if (inputRelease === null) {
+    issues.push(`${path}.input_release: 未知取值`);
+  }
+  const profileId = asString(rec.server_profile_id);
+  if (profileId === null || (profileId !== "" && !PLACE_PROFILE_ID.test(profileId))) {
+    issues.push(`${path}.server_profile_id: 缺失或不是 Core 的档案名形状`);
+  }
+  if (
+    eventId === undefined ||
+    eventPosition === null ||
+    eventPosition < 1 ||
+    runId === undefined ||
+    sessionId === undefined ||
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc) ||
+    rec.source !== "CORE" ||
+    rec.trust_class !== "CORE" ||
+    phase === null ||
+    inputRelease === null ||
+    profileId === null ||
+    (profileId !== "" && !PLACE_PROFILE_ID.test(profileId))
+  ) {
+    return null;
+  }
+  return {
+    eventId,
+    eventPosition,
+    runId,
+    sessionId,
+    observedAtUtc,
+    source: "CORE",
+    trustClass: "CORE",
+    lastRecordedPhase: phase,
+    inputRelease,
+    serverProfileId: profileId,
+  };
+}
+
+function parseLastSessionPacket(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): LastSessionMemory | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望上次会话包对象`);
+    return null;
+  }
+  if (rec.retriever_version !== "last-session-v1") {
+    issues.push(`${path}.retriever_version: 期望 last-session-v1`);
+  }
+  if (rec.freshness !== "historical") {
+    issues.push(`${path}.freshness: 会话记录必须是 historical，不是当前状态`);
+  }
+  if (rec.world_facts !== "not_retrieved") {
+    issues.push(`${path}.world_facts: 这个包不携带世界事实`);
+  }
+  const status = oneOf(rec.status, LAST_SESSION_STATUSES);
+  if (status === null) {
+    issues.push(`${path}.status: 未知取值`);
+  }
+  const applicability = oneOf(rec.current_world_applicability, LAST_SESSION_APPLICABILITIES);
+  if (applicability === null) {
+    issues.push(`${path}.current_world_applicability: 未知取值`);
+  }
+  const worldIdentity = oneOf(rec.world_identity, LAST_SESSION_WORLD_IDENTITIES);
+  if (worldIdentity === null) {
+    issues.push(`${path}.world_identity: 未知取值`);
+  }
+  const worldReason = oneOf(rec.world_identity_reason, LAST_SESSION_WORLD_REASONS);
+  if (worldReason === null) {
+    issues.push(`${path}.world_identity_reason: 未知取值`);
+  }
+  const recordRaw = rec.record;
+  const record =
+    recordRaw === null ? null : parseLastSessionRecord(recordRaw, `${path}.record`, issues);
+  if (status === "found" && record === null) {
+    issues.push(`${path}.record: found 状态必须带记录`);
+  }
+  if (status !== null && status !== "found" && recordRaw !== null) {
+    issues.push(`${path}.record: 非 found 状态不得带记录`);
+  }
+  // The reader only compares worlds for a found record, and it never lets a
+  // profile name stand for a save. The three applicability/reason pairs are the
+  // only ones its own code can produce.
+  if (status === "found" && applicability === "unknown") {
+    issues.push(`${path}.current_world_applicability: 有记录时必须说明档案比较结果`);
+  }
+  if (status !== null && status !== "found" && applicability !== null && applicability !== "unknown") {
+    issues.push(`${path}.current_world_applicability: 没有记录时只能是 unknown`);
+  }
+  if (worldReason === "profile_is_not_a_save_key") {
+    if (worldIdentity !== "unconfirmed" || applicability !== "same_profile") {
+      issues.push(`${path}.world_identity: 同一档案时必须说明档案不是存档键`);
+    }
+  }
+  if (worldReason === "different_profile") {
+    if (worldIdentity !== "unknown" || applicability !== "different_profile") {
+      issues.push(`${path}.world_identity_reason: 不同档案必须与 different_profile 一致`);
+    }
+  }
+  if (worldReason === "current_profile_unnamed") {
+    if (worldIdentity !== "unknown" || applicability !== "unknown") {
+      issues.push(`${path}.world_identity_reason: 未命名时必须与 unknown 一致`);
+    }
+  }
+  if (
+    rec.retriever_version !== "last-session-v1" ||
+    rec.freshness !== "historical" ||
+    rec.world_facts !== "not_retrieved" ||
+    status === null ||
+    applicability === null ||
+    worldIdentity === null ||
+    worldReason === null ||
+    (status === "found" && record === null) ||
+    (status !== "found" && recordRaw !== null) ||
+    (status === "found" && applicability === "unknown") ||
+    (status !== "found" && applicability !== "unknown") ||
+    (worldReason === "profile_is_not_a_save_key" &&
+      (worldIdentity !== "unconfirmed" || applicability !== "same_profile")) ||
+    (worldReason === "different_profile" &&
+      (worldIdentity !== "unknown" || applicability !== "different_profile")) ||
+    (worldReason === "current_profile_unnamed" &&
+      (worldIdentity !== "unknown" || applicability !== "unknown"))
+  ) {
+    return null;
+  }
+  return {
+    retrieverVersion: "last-session-v1",
+    status,
+    freshness: "historical",
+    currentWorldApplicability: applicability,
+    worldIdentity,
+    worldIdentityReason: worldReason,
+    worldFacts: "not_retrieved",
+    record,
+  };
+}
+
 export type MemoryDecode =
   | { readonly ok: true; readonly memory: MemoryInfo }
   | { readonly ok: false; readonly issues: readonly string[] };
@@ -2244,10 +2493,12 @@ export type MemoryDecode =
  * byte carries one. An empty ledger is a `not_retrieved` packet with no rows, which the panel
  * renders as "no record yet", never as "the Kin remembers nothing".
  *
- * `places` is optional: current Gateway bytes always carry it, but a byte written before the
- * member existed omits the key, and that must render as a named gap rather than fail-close
- * commitments and beliefs. Only absence is tolerated; a present-but-malformed packet fails
- * like every other one.
+ * `places` and `lastSession` are optional: current Gateway bytes always carry them, but a
+ * byte written before a member existed omits the key, and that must render as a named gap
+ * rather than fail-close commitments and beliefs. Only absence is tolerated; a
+ * present-but-malformed packet fails like every other one. `lastSessionActiveRunExcluded`
+ * may also be absent in older bytes; absent reads as `false`, because a Gateway that never
+ * computed an exclusion could not have made one.
  */
 export function decodeMemoryPayload(raw: unknown): MemoryDecode {
   const rec = asRecord(raw);
@@ -2269,19 +2520,43 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
         ? null
         : filled(placesPacket)
       : gapField<PlaceMemory>("not_wired", PLACES_ABSENT_GAP);
+  const lastSessionPacket =
+    "lastSession" in rec ? parseLastSessionPacket(rec.lastSession, "$.lastSession", issues) : null;
+  const lastSessionField: Field<LastSessionMemory> | null =
+    "lastSession" in rec
+      ? lastSessionPacket === null
+        ? null
+        : filled(lastSessionPacket)
+      : gapField<LastSessionMemory>("not_wired", LAST_SESSION_ABSENT_GAP);
+  const excludedActiveRun = "lastSessionActiveRunExcluded" in rec
+    ? asBoolean(rec.lastSessionActiveRunExcluded)
+    : false;
+  if (excludedActiveRun === null) {
+    issues.push("$.lastSessionActiveRunExcluded: 缺失或非布尔");
+  }
   if (
     issues.length > 0 ||
     observedAt === null ||
     staleAfterMs === null ||
     commitments === null ||
     beliefs === null ||
-    placesField === null
+    placesField === null ||
+    lastSessionField === null ||
+    excludedActiveRun === null
   ) {
     return { ok: false, issues };
   }
   return {
     ok: true,
-    memory: { commitments, beliefs, places: placesField, observedAt, staleAfterMs },
+    memory: {
+      commitments,
+      beliefs,
+      places: placesField,
+      lastSession: lastSessionField,
+      lastSessionActiveRunExcluded: excludedActiveRun,
+      observedAt,
+      staleAfterMs,
+    },
   };
 }
 

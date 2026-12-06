@@ -163,7 +163,7 @@ export function MindMemoryPanel({
           ) : null}
 
           <p className={styles.note} data-testid="mind-memory-note">
-            完整内容在「记忆 · 承诺、信念与地点」页；这些是历史记录，不是当前事实，也不是动作许可。
+            完整内容（含地点与上次会话）在「记忆 · 承诺、信念与地点」页；这些是历史记录，不是当前事实，也不是动作许可。
           </p>
           <p className={styles.freshness}>
             {memoryIsStale(memory.observedAt, memory.staleAfterMs, nowMs)

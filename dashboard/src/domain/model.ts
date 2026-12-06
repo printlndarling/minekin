@@ -626,10 +626,12 @@ export interface RecipeCoverageInfo {
 /**
  * The memory read model of `gateway/memory_read.py::memory_read`: the kinds of
  * materialized memory the Kin carries between sessions — unfinished commitments (slice B),
- * the Kin's conclusions about each account (slice C), and the places earlier steps
- * concluded at — projected by deterministic ledger readers. No packet is a summary or a
- * retelling; each carries every row the reader carried, the references that row cites, and
- * the counts of what the reader's own bound left out or skipped.
+ * the Kin's conclusions about each account (slice C), the places earlier steps concluded
+ * at, and the last session's lifecycle record — projected by deterministic ledger readers.
+ * No packet is a summary or a retelling; each carries every row the reader carried, the
+ * references that row cites, and the counts of what the reader's own bound left out or
+ * skipped. The last-session packet is the recovery reader's record only; its skill
+ * experiences have their own read on the identity surface.
  *
  * The honesty properties are enforced at the seam rather than trusted from the server.
  * Every packet must say `historical`: a remembered intention is not a current fact and must
@@ -745,11 +747,83 @@ export interface PlaceMemory {
   readonly records: readonly PlaceRecord[];
 }
 
+/** The frozen session states a recorded transition can name; there is no PAUSED state. */
+export type RecordedSessionPhase =
+  | "STOPPED"
+  | "PREPARING"
+  | "STARTING_CLIENT"
+  | "WAITING_BRIDGE"
+  | "HANDSHAKING"
+  | "READY_MENU"
+  | "CONNECTING"
+  | "JOINED_UNVERIFIED"
+  | "PLAYABLE"
+  | "STOPPING"
+  | "FAILED";
+
+/**
+ * What the last session's own lease rows say about held input. `released_recorded`
+ * means the release command was recorded, not that the client acknowledged it;
+ * `not_released` means a lease was granted and no release row followed, so keys
+ * may have been down when the ledger stopped.
+ */
+export type InputRelease = "nothing_held" | "released_recorded" | "not_released" | "unknown";
+
+export type LastSessionStatus =
+  | "found"
+  | "not_retrieved"
+  | "invalid_record"
+  | "ledger_missing"
+  | "ledger_unavailable";
+
+/**
+ * One lifecycle record: the last phase a session wrote down and the release facts
+ * from that same run. The references may be absent in an older ledger row; that
+ * is "not recorded", not an invitation to fill a value in.
+ */
+export interface LastSessionRecord {
+  readonly eventId: string | null;
+  readonly eventPosition: number;
+  readonly runId: string | null;
+  readonly sessionId: string | null;
+  readonly observedAtUtc: string;
+  readonly source: "CORE";
+  readonly trustClass: "CORE";
+  readonly lastRecordedPhase: RecordedSessionPhase;
+  readonly inputRelease: InputRelease;
+  /** Empty when the run froze no server profile. */
+  readonly serverProfileId: string;
+}
+
+/**
+ * The `last-session-v1` packet without its skill-experience member, which has its
+ * own read on the identity surface. `worldFacts` is always `not_retrieved`: this
+ * packet is lifecycle history, not a world snapshot. `world_identity` can never be
+ * anything but `unknown` or `unconfirmed` — a profile name is not a save key.
+ */
+export interface LastSessionMemory {
+  readonly retrieverVersion: "last-session-v1";
+  readonly status: LastSessionStatus;
+  readonly freshness: "historical";
+  readonly currentWorldApplicability: "unknown" | "same_profile" | "different_profile";
+  readonly worldIdentity: "unknown" | "unconfirmed";
+  readonly worldIdentityReason:
+    | "current_profile_unnamed"
+    | "profile_is_not_a_save_key"
+    | "different_profile";
+  readonly worldFacts: "not_retrieved";
+  readonly record: LastSessionRecord | null;
+}
+
 export interface MemoryInfo {
   readonly commitments: CommitmentMemory;
   readonly beliefs: BeliefMemory;
   /** Absent only when an older Gateway projection did not carry the member. */
   readonly places: Field<PlaceMemory>;
+  /** Absent only when an older Gateway projection did not carry the member. */
+  readonly lastSession: Field<LastSessionMemory>;
+  /** True when the read subtracted the run an observed-live client belongs to. */
+  readonly lastSessionActiveRunExcluded: boolean;
   readonly observedAt: string;
   readonly staleAfterMs: number;
 }

@@ -11,11 +11,12 @@ the path is GET only with no `csrfToken` because it has no write to guard.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +26,29 @@ from gateway import server_config
 from gateway.memory_read import MEMORY_PATH, SCHEMA, memory_read
 from gateway.readmodel import STALE_AFTER_MS
 from gateway.server import GatewayServer, ReadRequestHandler, ReadService
-from gateway_support import joined_run, policy_payload, record, seed_kin
+from gateway_support import (
+    KIN_ID,
+    RUN_ID,
+    SESSION_ID,
+    joined_run,
+    log_for,
+    policy_payload,
+    record,
+    seed_kin,
+)
+from minekin_core.adapters.launcher.orphans import Liveness
 from minekin_core.adapters.sqlite.session_log import (
     AUTH_POLICY_FROZEN,
     BELIEF_RECORDED,
     COMMITMENT_RECORDED,
+    INPUT_LEASE_GRANTED,
+    INPUT_RELEASED,
+    SESSION_STATE_TRANSITIONED,
     SKILL_STEP_RECORDED,
 )
 from minekin_core.application.ports.clock import FakeClock
+from minekin_core.cli.status import ClientSummary, LedgerSummary, ObservedState, StatusReport
+from minekin_core.domain.events import EventSource, TrustClass
 
 _TIMEOUT = 10
 
@@ -55,6 +71,52 @@ def _place_step(root: Path, *, x: int, y: int, z: int) -> None:
             "place": {"x": x, "y": y, "z": z},
         },
     )
+
+
+def _transition(root: Path, *, run_id: str, session_id: str | None, to: str = "STOPPED") -> None:
+    """One recorded lifecycle move, so the reader has a session row to find."""
+
+    asyncio.run(
+        log_for(root).record_session_event(
+            event_type=SESSION_STATE_TRANSITIONED,
+            kin_id=str(KIN_ID),
+            run_id=run_id,
+            session_id=session_id,
+            generation=1,
+            payload={"from": "PLAYABLE", "to": to},
+            source=EventSource.CORE,
+            trust_class=TrustClass.CORE,
+        )
+    )
+
+
+def _status(*, session_id: str | None, liveness: Liveness, state: ObservedState) -> StatusReport:
+    clients = (
+        ()
+        if session_id is None
+        else (
+            ClientSummary(
+                session_id=session_id, generation=1, overlay="overlay", pid=4242, liveness=liveness
+            ),
+        )
+    )
+    return StatusReport(
+        kin_id=str(KIN_ID),
+        state=state,
+        clients=clients,
+        ledger=LedgerSummary(events_recorded=0, last_event_type=None, last_observed_at_utc=None),
+    )
+
+
+def _status_reader(
+    *, session_id: str | None, liveness: Liveness, state: ObservedState
+) -> Callable[..., StatusReport]:
+    """A stand-in for `read_status`, typed with the keyword the read passes."""
+
+    def read(root: Path, *, kin_selector: str | None) -> StatusReport:
+        return _status(session_id=session_id, liveness=liveness, state=state)
+
+    return read
 
 
 def _packet(document: dict[str, Any], key: str) -> dict[str, Any]:
@@ -186,6 +248,120 @@ def test_changing_the_saved_target_stops_carrying_the_old_targets_places(
     assert places["anchor"] == {"kind": "world_scope", "value": new_profile_id}
 
 
+def test_the_last_session_record_is_carried_with_its_release_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recovery packet's lifecycle record, not its skill experiences.
+
+    The record is what an operator cannot get anywhere else on the dashboard:
+    which phase the previous run last recorded and whether its input lease was
+    released. The experiences member has its own read on the identity surface,
+    so this read does not carry a second copy of it.
+    """
+
+    seed_kin(tmp_path)
+    _save(tmp_path)
+    profile_id = server_config.saved_profile_id(tmp_path)
+    record(tmp_path, AUTH_POLICY_FROZEN, policy_payload() | {"server_profile_id": profile_id})
+    _transition(tmp_path, run_id=RUN_ID, session_id=SESSION_ID)
+    record(tmp_path, INPUT_LEASE_GRANTED, {"generation": 1})
+    record(tmp_path, INPUT_RELEASED, {"generation": 1})
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=None, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    packet = _packet(document, "lastSession")
+    assert packet["retriever_version"] == "last-session-v1"
+    assert packet["status"] == "found"
+    assert packet["freshness"] == "historical"
+    assert "skill_experiences" not in packet
+    row = packet["record"]
+    assert row["run_id"] == RUN_ID
+    assert row["last_recorded_phase"] == "STOPPED"
+    assert row["input_release"] == "released_recorded"
+    assert row["server_profile_id"] == profile_id
+    assert packet["current_world_applicability"] == "same_profile"
+    assert packet["world_identity"] == "unconfirmed"
+    assert document["lastSessionActiveRunExcluded"] is False
+
+
+def test_a_live_client_run_is_not_reported_as_the_last_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run an observed live client belongs to is the present, not the past.
+
+    The reader excludes one run by id; the Gateway has to name the right one.
+    It matches the live client's session id against the ledger's own session
+    rows, and only when the host can prove the client is alive.
+    """
+
+    seed_kin(tmp_path)
+    _transition(tmp_path, run_id="old-run", session_id="old-session", to="STOPPED")
+    _transition(tmp_path, run_id=RUN_ID, session_id=SESSION_ID, to="PLAYABLE")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=SESSION_ID, liveness=Liveness.ALIVE, state=ObservedState.RUNNING),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    packet = _packet(document, "lastSession")
+    assert packet["record"]["run_id"] == "old-run"
+    assert document["lastSessionActiveRunExcluded"] is True
+
+
+def test_without_a_proven_live_client_the_newest_recorded_run_is_carried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A probe that cannot prove liveness withholds the exclusion rather than guessing.
+
+    Excluding the newest run on a maybe is how the read would hide the session
+    whose input facts an operator most needs.
+    """
+
+    seed_kin(tmp_path)
+    _transition(tmp_path, run_id="old-run", session_id="old-session", to="STOPPED")
+    _transition(tmp_path, run_id=RUN_ID, session_id=SESSION_ID, to="FAILED")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=SESSION_ID, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    packet = _packet(document, "lastSession")
+    assert packet["record"]["run_id"] == RUN_ID
+    assert document["lastSessionActiveRunExcluded"] is False
+
+
+def test_a_live_client_with_no_ledger_rows_excludes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A session that has not recorded a row yet cannot be the one to subtract.
+
+    The newest recorded run is then the previous session, and hiding it would
+    answer "no last session" about a session the ledger actually holds.
+    """
+
+    seed_kin(tmp_path)
+    _transition(tmp_path, run_id=RUN_ID, session_id=SESSION_ID, to="STOPPED")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(
+            session_id="brand-new-session", liveness=Liveness.ALIVE, state=ObservedState.RUNNING
+        ),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    packet = _packet(document, "lastSession")
+    assert packet["record"]["run_id"] == RUN_ID
+    assert document["lastSessionActiveRunExcluded"] is False
+
+
 @pytest.fixture
 def base_url(tmp_path: Path) -> Iterator[str]:
     joined_run(tmp_path)
@@ -211,6 +387,7 @@ def test_the_memory_route_serves_the_packets_over_http(base_url: str) -> None:
     assert "commitments" in document
     assert "beliefs" in document
     assert document["places"]["status"] == "world_unknown"
+    assert document["lastSession"]["status"] == "not_retrieved"
     assert "csrfToken" not in document
 
 

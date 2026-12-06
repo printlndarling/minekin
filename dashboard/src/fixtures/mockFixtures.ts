@@ -932,5 +932,27 @@ export function buildMockMemory(nowMs: number): Record<string, unknown> {
         },
       ],
     },
+    lastSession: {
+      retriever_version: "last-session-v1",
+      status: "found",
+      freshness: "historical",
+      current_world_applicability: "same_profile",
+      world_identity: "unconfirmed",
+      world_identity_reason: "profile_is_not_a_save_key",
+      world_facts: "not_retrieved",
+      record: {
+        event_id: "event-session-mock-1",
+        event_position: 39,
+        run_id: "run-mock",
+        session_id: "session-mock",
+        observed_at_utc: observed,
+        source: "CORE",
+        trust_class: "CORE",
+        last_recorded_phase: "STOPPED",
+        input_release: "released_recorded",
+        server_profile_id: "dashboard-server-0123456789abcdef",
+      },
+    },
+    lastSessionActiveRunExcluded: false,
   };
 }

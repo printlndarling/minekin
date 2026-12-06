@@ -112,6 +112,36 @@ function places(over: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+function lastSessionRecord(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    event_id: "event-session-1",
+    event_position: 10,
+    run_id: "run-a",
+    session_id: "session-a",
+    observed_at_utc: "2026-12-06T00:00:00+00:00",
+    source: "CORE",
+    trust_class: "CORE",
+    last_recorded_phase: "STOPPED",
+    input_release: "released_recorded",
+    server_profile_id: "dashboard-server-0123456789abcdef",
+    ...over,
+  };
+}
+
+function lastSession(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    retriever_version: "last-session-v1",
+    status: "found",
+    freshness: "historical",
+    current_world_applicability: "same_profile",
+    world_identity: "unconfirmed",
+    world_identity_reason: "profile_is_not_a_save_key",
+    world_facts: "not_retrieved",
+    record: lastSessionRecord({}),
+    ...over,
+  };
+}
+
 function doc(over: Record<string, unknown>): Record<string, unknown> {
   return {
     schemaVersion: MEMORY_SCHEMA_VERSION,
@@ -120,6 +150,8 @@ function doc(over: Record<string, unknown>): Record<string, unknown> {
     commitments: commitments({}),
     beliefs: beliefs({}),
     places: places({}),
+    lastSession: lastSession({}),
+    lastSessionActiveRunExcluded: false,
     ...over,
   };
 }
@@ -336,6 +368,82 @@ describe("decodeMemoryPayload：整份解码", () => {
       doc({ places: places({ records: [place({ trust_class: "BRIDGE_FILTERED" })] }) }),
     );
     expect(decoded.ok).toBe(false);
+  });
+
+  it("上次会话带出最后阶段、输入释放与档案比较，并标明是否排除了活动运行", () => {
+    const decoded = decodeMemoryPayload(doc({ lastSessionActiveRunExcluded: true }));
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const packet = decoded.memory.lastSession;
+    if (!("value" in packet)) throw new Error("上次会话包应可读");
+    expect(packet.value.retrieverVersion).toBe("last-session-v1");
+    expect(packet.value.status).toBe("found");
+    expect(packet.value.freshness).toBe("historical");
+    expect(packet.value.currentWorldApplicability).toBe("same_profile");
+    expect(packet.value.worldIdentity).toBe("unconfirmed");
+    expect(packet.value.worldIdentityReason).toBe("profile_is_not_a_save_key");
+    expect(packet.value.worldFacts).toBe("not_retrieved");
+    const record = packet.value.record;
+    if (record === null) throw new Error("found 包必须带记录");
+    expect(record.lastRecordedPhase).toBe("STOPPED");
+    expect(record.inputRelease).toBe("released_recorded");
+    expect(record.serverProfileId).toBe("dashboard-server-0123456789abcdef");
+    expect(record.runId).toBe("run-a");
+    expect(decoded.memory.lastSessionActiveRunExcluded).toBe(true);
+  });
+
+  it("旧版 Gateway 没有上次会话成员时给具名缺口，不把缺席读成没有会话", () => {
+    const older = doc({});
+    delete older.lastSession;
+    delete older.lastSessionActiveRunExcluded;
+
+    const decoded = decodeMemoryPayload(older);
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const packet = decoded.memory.lastSession;
+    expect("gap" in packet).toBe(true);
+    if (!("gap" in packet)) return;
+    expect(packet.gap.status).toBe("not_wired");
+    expect(packet.gap.reason).toContain("未携带上次会话");
+    // 旧字节没有排除标记；不能把它读成“排除了活动运行”。
+    expect(decoded.memory.lastSessionActiveRunExcluded).toBe(false);
+  });
+
+  it("上次会话的未知状态、未知阶段、未知释放词或不带时区的时刻整份拒解", () => {
+    const cases: Array<Record<string, unknown>> = [
+      lastSession({ status: "done" }),
+      lastSession({ record: lastSessionRecord({ last_recorded_phase: "PAUSED" }) }),
+      lastSession({ record: lastSessionRecord({ input_release: "released" }) }),
+      lastSession({ record: lastSessionRecord({ observed_at_utc: "2026-12-06T00:00:00" }) }),
+      lastSession({ world_facts: "current" }),
+    ];
+    for (const packet of cases) {
+      expect(decodeMemoryPayload(doc({ lastSession: packet })).ok).toBe(false);
+    }
+  });
+
+  it("found 必须带记录，非 found 不得带记录", () => {
+    expect(decodeMemoryPayload(doc({ lastSession: lastSession({ record: null }) })).ok).toBe(false);
+    expect(
+      decodeMemoryPayload(
+        doc({ lastSession: lastSession({ status: "not_retrieved" }) }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("上次会话行的写者与信任标签必须是 CORE", () => {
+    for (const record of [
+      lastSessionRecord({ source: "BRIDGE" }),
+      lastSessionRecord({ trust_class: "MODEL_SUGGESTED" }),
+    ]) {
+      expect(decodeMemoryPayload(doc({ lastSession: lastSession({ record }) })).ok).toBe(false);
+    }
+  });
+
+  it("排除标记只接受布尔值", () => {
+    expect(decodeMemoryPayload(doc({ lastSessionActiveRunExcluded: "yes" })).ok).toBe(false);
   });
 
   it("导线上的 csrfToken 不进模型，也不进 DOM 可达的字段", () => {
