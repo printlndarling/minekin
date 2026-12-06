@@ -641,6 +641,144 @@ def test_collect_chases_a_drop_it_can_still_see_and_confirms_on_the_later_rise()
     asyncio.run(scenario())
 
 
+def test_collect_walks_inside_the_step_window_when_the_plan_asks_for_a_longer_walk() -> None:
+    async def scenario() -> None:
+        # The model may name a walk longer than the step's own window (the skill's
+        # parameter table offers up to 30 seconds against a 5-second step). The old
+        # check refused to move at all unless the whole requested hold still fit,
+        # so every such answer became `COLLECT_AIM_NOT_CONFIRMED` without a step.
+        # A player asked for ten seconds still takes the step the window allows.
+        came_away = reading(
+            tick=120,
+            inventory_value=inventory(120, (0, "minecraft:oak_log", 1)),
+            entities=(),
+        )
+        store = store_with(
+            reading(
+                tick=100,
+                inventory_value=inventory(100),
+                entities=(oak_log_drop(tick=100),),
+            )
+        )
+        skills, sender = skill_with(store)
+
+        def answer(message_type: str) -> None:
+            if message_type == MOVE_INPUT_TYPE:
+                store.admit(came_away, ())
+
+        sender.on_send = answer
+        outcome = await skills.collect_dropped(
+            item_id="minecraft:oak_log",
+            authority=authority(),
+            walk_seconds=10.0,
+            timeout_ns=1_000_000_000,
+        )
+
+        assert outcome.result is ActionResultClass.CONFIRMED
+        assert outcome.pre_tick == 100
+        assert outcome.post_tick == 120
+        moves = [
+            message for message_type, message in sender.sent if message_type == MOVE_INPUT_TYPE
+        ]
+        assert [message.forward for message in moves] == [1.0, 0.0]  # type: ignore[attr-defined]
+
+    asyncio.run(scenario())
+
+
+def test_collect_reports_the_heading_it_waited_for_when_the_aim_never_arrives() -> None:
+    async def scenario() -> None:
+        store = store_with(
+            reading(
+                tick=100,
+                state_value=state(yaw=90.0, pitch=0.0),
+                inventory_value=inventory(100),
+                entities=(oak_log_drop(tick=100),),
+            )
+        )
+        skills, sender = skill_with(store)
+
+        outcome = await skills.collect_dropped(
+            item_id="minecraft:oak_log",
+            authority=authority(),
+            walk_seconds=1.0,
+            timeout_ns=50_000_000,
+        )
+
+        assert outcome.result is ActionResultClass.UNKNOWN
+        assert outcome.reason == "COLLECT_AIM_NOT_CONFIRMED"
+        # Nothing went out but the aim: the step never began because the heading
+        # never arrived, and the failure now names the heading it waited for, the
+        # newest heading the reading carried, and the distance still to walk.
+        assert sender.types() == [AIM_INPUT_TYPE]
+        assert 0 <= int(outcome.details["window_remaining_ms"]) <= 50
+        assert {
+            key: value for key, value in outcome.details.items() if key != "window_remaining_ms"
+        } == {
+            "phase": "approach",
+            "aim_confirmed": "false",
+            "aim_yaw_degrees": "0.000",
+            "aim_pitch_degrees": "0.000",
+            "observed_yaw_degrees": "90.000",
+            "observed_pitch_degrees": "0.000",
+            "aim_yaw_error_degrees": "90.000",
+            "requested_walk_seconds": "1.000",
+            "walk_seconds": "0.000",
+            "steps": "0",
+            "newest_checked_tick": "100",
+            "nearest_drop_horizontal_meters": "2.000",
+            "nearest_drop_vertical_meters": "0.000",
+        }
+
+    asyncio.run(scenario())
+
+
+def test_collect_reports_the_heading_a_chase_step_could_not_reach() -> None:
+    async def scenario() -> None:
+        sideways = reading(
+            tick=110,
+            inventory_value=inventory(100),
+            entities=(replace(oak_log_drop(tick=110), relative_x=2.0, relative_z=2.0),),
+        )
+        store = store_with(
+            reading(
+                tick=100,
+                inventory_value=inventory(100),
+                entities=(oak_log_drop(tick=100),),
+            )
+        )
+        skills, sender = skill_with(store)
+        admitted = False
+
+        def answer(message_type: str) -> None:
+            nonlocal admitted
+            if message_type == MOVE_INPUT_TYPE and not admitted:
+                admitted = True
+                store.admit(sideways, ())
+
+        sender.on_send = answer
+        outcome = await skills.collect_dropped(
+            item_id="minecraft:oak_log",
+            authority=authority(),
+            walk_seconds=0.0,
+            timeout_ns=1_200_000_000,
+        )
+
+        assert outcome.result is ActionResultClass.UNKNOWN
+        assert outcome.reason == "COLLECT_AIM_NOT_CONFIRMED"
+        # The second step aimed at the drop's new bearing (x=2, z=2) and the
+        # readings never turned there. Its chase facts stay, and the step that
+        # failed now says which heading it wanted and what it saw.
+        assert outcome.details["phase"] == "chase"
+        assert outcome.details["steps"] == "2"
+        assert outcome.details["aim_confirmed"] == "false"
+        assert outcome.details["aim_yaw_degrees"] == "-45.000"
+        assert outcome.details["observed_yaw_degrees"] == "0.000"
+        assert outcome.details["aim_yaw_error_degrees"] == "45.000"
+        assert outcome.details["nearest_drop_horizontal_meters"] == "2.828"
+
+    asyncio.run(scenario())
+
+
 def test_collect_reports_that_no_newer_reading_arrived_when_the_channel_was_silent() -> None:
     async def scenario() -> None:
         store = store_with(

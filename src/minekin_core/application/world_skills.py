@@ -312,6 +312,7 @@ COLLECT_DROP_SETTLE_NS: Final[int] = 1_200_000_000
 #: so a reader can tell "it stopped being reachable" from "nothing ever arrived".
 DROP_OUT_OF_VIEW: Final[str] = "DROP_OUT_OF_VIEW"
 COLLECT_APPROACH_STALLED: Final[str] = "COLLECT_APPROACH_STALLED"
+COLLECT_WALK_WINDOW_SPENT: Final[str] = "COLLECT_WALK_WINDOW_SPENT"
 
 #: The wire's face enum, keyed by the domain token that names it. Closed
 #: mapping: a face this build cannot spell is a refusal here, not a default on
@@ -433,6 +434,57 @@ def _wire_target(target: BlockTargetValue) -> control_pb2.BlockTarget:
     if face is None:
         raise ValueError(f"the client reported a face this build cannot name: {target.face}")
     return control_pb2.BlockTarget(x=target.x, y=target.y, z=target.z, face=face)
+
+
+def _degrees_text(value: float) -> str:
+    """A heading without the negative zero `atan2` hands back for due north."""
+
+    return f"{value if value != 0 else 0.0:.3f}"
+
+
+@dataclass(frozen=True, slots=True)
+class _WalkTowardResult:
+    """One aim-and-step attempt, including the readings a failed one leaves.
+
+    A boolean said only that the step did not happen; the same absence has two
+    different answers. The heading may never have arrived (the client did not turn
+    to the commanded yaw), or it arrived with too little of the step's window left
+    to hold the key. The commanded heading, the newest observed heading, the gap
+    between them and the remaining window name which one it was, so a failed
+    pickup can be read instead of guessed at.
+    """
+
+    walked: bool
+    aim_confirmed: bool
+    aim_yaw_degrees: float
+    aim_pitch_degrees: float
+    observed_yaw_degrees: float | None
+    observed_pitch_degrees: float | None
+    aim_yaw_error_degrees: float | None
+    requested_walk_seconds: float
+    walked_seconds: float
+    window_remaining_ms: int
+    newest_checked_tick: int | None
+
+    def details(self, *, phase: str) -> dict[str, str]:
+        details = {
+            "phase": phase,
+            "aim_confirmed": "true" if self.aim_confirmed else "false",
+            "aim_yaw_degrees": _degrees_text(self.aim_yaw_degrees),
+            "aim_pitch_degrees": _degrees_text(self.aim_pitch_degrees),
+            "requested_walk_seconds": f"{self.requested_walk_seconds:.3f}",
+            "walk_seconds": f"{self.walked_seconds:.3f}",
+            "window_remaining_ms": str(self.window_remaining_ms),
+        }
+        if self.observed_yaw_degrees is not None:
+            details["observed_yaw_degrees"] = _degrees_text(self.observed_yaw_degrees)
+            if self.aim_yaw_error_degrees is not None:
+                details["aim_yaw_error_degrees"] = _degrees_text(self.aim_yaw_error_degrees)
+        if self.observed_pitch_degrees is not None:
+            details["observed_pitch_degrees"] = _degrees_text(self.observed_pitch_degrees)
+        if self.newest_checked_tick is not None:
+            details["newest_checked_tick"] = str(self.newest_checked_tick)
+        return details
 
 
 def _chase_details(
@@ -1117,9 +1169,11 @@ class WorldSkills:
         last_distance = _drop_approach_distance(first_drops[0])
         stalled = 0
         jumps = 0
-        if not await self._walk_toward(
+        failed_attempt: _WalkTowardResult | None = None
+        first_attempt = await self._walk_toward(
             action_id, authority, first_drops[0], walk_seconds, deadline
-        ):
+        )
+        if not first_attempt.walked:
             latest = self._observations.latest
             if (
                 latest is not None
@@ -1134,11 +1188,18 @@ class WorldSkills:
                     post_tick=latest.game_tick,
                     details=_chase_details(0, latest, item_id=item_id),
                 )
+            details = _chase_details(0, latest or pre, item_id=item_id)
+            details.update(first_attempt.details(phase="approach"))
             return SkillOutcome(
                 result=ActionResultClass.UNKNOWN,
-                reason="COLLECT_AIM_NOT_CONFIRMED",
+                reason=(
+                    "COLLECT_AIM_NOT_CONFIRMED"
+                    if not first_attempt.aim_confirmed
+                    else COLLECT_WALK_WINDOW_SPENT
+                ),
                 action_id=action_id,
                 pre_tick=pre.game_tick,
+                details=details,
             )
         while True:
             post = await self._wait_until(
@@ -1190,17 +1251,26 @@ class WorldSkills:
             # ends the chase by name if it did not.
             hop = stalled >= 1
             jumps += 1 if hop else 0
-            if not await self._walk_toward(
+            chase_attempt = await self._walk_toward(
                 action_id, authority, drops[0], CHASE_STEP_SECONDS, deadline, hop=hop
-            ):
-                chase_reason = "COLLECT_AIM_NOT_CONFIRMED"
+            )
+            if not chase_attempt.walked:
+                chase_reason = (
+                    "COLLECT_AIM_NOT_CONFIRMED"
+                    if not chase_attempt.aim_confirmed
+                    else COLLECT_WALK_WINDOW_SPENT
+                )
+                failed_attempt = chase_attempt
                 break
+        details = _chase_details(steps, chain, item_id=item_id, jumps=jumps)
+        if failed_attempt is not None:
+            details.update(failed_attempt.details(phase="chase"))
         return SkillOutcome(
             result=ActionResultClass.UNKNOWN,
             reason=chase_reason,
             action_id=action_id,
             pre_tick=pre.game_tick,
-            details=_chase_details(steps, chain, item_id=item_id, jumps=jumps),
+            details=details,
         )
 
     async def _walk_toward(
@@ -1212,8 +1282,16 @@ class WorldSkills:
         deadline: int,
         *,
         hop: bool = False,
-    ) -> bool:
+    ) -> _WalkTowardResult:
         """Wait for the observed walking heading, then step and stop within the same budget.
+
+        `walk_seconds` is the caller's ceiling for this hold, not a demand that
+        the whole hold still fit: the parameter table offers the model up to 30
+        seconds while a step window is 5, so requiring the full request to fit
+        turned every long walk into a refusal to move at all. The hold is the
+        smaller of the request and what the window leaves after one reading's
+        reserve; a request that fits is walked exactly as before, and a shortfall
+        is reported rather than hidden.
 
         `hop` holds the jump key for this one step — the caller's answer to a
         previous step that closed nothing, which in this game is what clears a
@@ -1247,17 +1325,52 @@ class WorldSkills:
             deadline,
             action_id=action_id,
         )
-        if arrived is None or deadline - monotonic_ns() < round(walk_seconds * 1_000_000_000):
-            return False
+        latest = self._observations.latest
+        observed_yaw = None if latest is None else latest.self_state.yaw_degrees
+        observed_pitch = None if latest is None else latest.self_state.pitch_degrees
+        yaw_error = (
+            None
+            if observed_yaw is None
+            else angle_error_degrees(
+                from_yaw=observed_yaw,
+                to_yaw=yaw,
+                from_pitch=0.0,
+                to_pitch=0.0,
+            )
+        )
+        remaining_ns = max(0, deadline - monotonic_ns())
+        requested_ns = round(walk_seconds * 1_000_000_000)
+        hold_ns = min(requested_ns, max(0, remaining_ns - CHASE_STEP_MIN_REMAINING_NS))
+
+        def result(*, walked: bool, walked_seconds: float) -> _WalkTowardResult:
+            return _WalkTowardResult(
+                walked=walked,
+                aim_confirmed=arrived is not None,
+                aim_yaw_degrees=yaw,
+                aim_pitch_degrees=pitch,
+                observed_yaw_degrees=observed_yaw,
+                observed_pitch_degrees=observed_pitch,
+                aim_yaw_error_degrees=yaw_error,
+                requested_walk_seconds=walk_seconds,
+                walked_seconds=walked_seconds,
+                window_remaining_ms=remaining_ns // 1_000_000,
+                newest_checked_tick=None if latest is None else latest.game_tick,
+            )
+
+        if arrived is None:
+            return result(walked=False, walked_seconds=0.0)
+        if requested_ns > 0 and hold_ns <= 0:
+            return result(walked=False, walked_seconds=0.0)
+        hold_seconds = hold_ns / 1_000_000_000
         await self._send_walk(action_id, authority, forward=1.0, jump=hop)
         async with self._release_on_exit(
             lambda: self._send_walk(action_id, authority, forward=0.0)
         ):
-            await self._sleep(walk_seconds, action_id=action_id)
+            await self._sleep(hold_seconds, action_id=action_id)
         # The same named release the movement contract already guarantees — a
         # walk with no stop would be a Kin still walking into whatever is there,
         # and that is true of the last step of a chase as much as of the first.
-        return True
+        return result(walked=True, walked_seconds=hold_seconds)
 
     async def _send_walk(
         self,
