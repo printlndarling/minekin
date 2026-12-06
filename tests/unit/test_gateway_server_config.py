@@ -33,6 +33,38 @@ def test_absent_read_does_not_create_settings_or_probe_a_target(tmp_path: Path) 
     assert list(tmp_path.iterdir()) == []
 
 
+def test_each_saved_target_gets_its_own_stable_profile_name(tmp_path: Path) -> None:
+    """One constant profile name would let one endpoint's history answer for another.
+
+    The profile id is the only world scope the ledger carries, so it names the
+    saved endpoint. Re-saving the same endpoint keeps the name, which is what
+    keeps its place history readable; changing host or port changes it.
+    """
+
+    assert save(tmp_path, port=25566) == 200
+    first = server_config.saved_profile_id(tmp_path)
+    assert first == server_config.profile_id_for("127.0.0.1", 25566)
+    assert first.startswith("dashboard-server-")
+
+    assert save(tmp_path, revision=1, port=25566) == 200
+    assert server_config.saved_profile_id(tmp_path) == first
+    assert server_config.profile_id_for("127.0.0.1", 25567) != first
+
+    assert save(tmp_path, revision=2, host="192.0.2.1", port=25566) == 200
+    second = server_config.saved_profile_id(tmp_path)
+    assert second == server_config.profile_id_for("192.0.2.1", 25566)
+    assert second != first
+
+
+def test_the_snapshot_freezes_the_profile_name_the_read_will_scope_to(tmp_path: Path) -> None:
+    assert save(tmp_path) == 200
+    expected = server_config.saved_profile_id(tmp_path)
+
+    path = server_config.profile_snapshot(tmp_path, {"host": "127.0.0.1", "port": 25566}, 1)
+
+    assert load_profile_for_probe(path).profile_id == expected
+
+
 def test_save_survives_a_new_service_read_and_stale_edits_preserve_settings(tmp_path: Path) -> None:
     assert save(tmp_path) == 200
     assert read(tmp_path)["fields"] == {"host": "127.0.0.1", "port": 25566}

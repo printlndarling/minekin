@@ -624,21 +624,23 @@ export interface RecipeCoverageInfo {
 }
 
 /**
- * The memory read model of `gateway/memory_read.py::memory_read`: the two kinds of
- * materialized memory the Kin carries between sessions — unfinished commitments (slice B)
- * and the Kin's conclusions about each account (slice C) — projected by deterministic
- * ledger readers. Neither packet is a summary or a retelling; each carries every row the
- * reader carried, the references that row cites, and the counts of what the reader's own
- * bound left out or skipped.
+ * The memory read model of `gateway/memory_read.py::memory_read`: the kinds of
+ * materialized memory the Kin carries between sessions — unfinished commitments (slice B),
+ * the Kin's conclusions about each account (slice C), and the places earlier steps
+ * concluded at — projected by deterministic ledger readers. No packet is a summary or a
+ * retelling; each carries every row the reader carried, the references that row cites, and
+ * the counts of what the reader's own bound left out or skipped.
  *
- * Two honesty properties are enforced at the seam rather than trusted from the server.
- * Every packet must say `historical` and keep the reading rule it was written under: a
- * remembered intention is not a current fact and must be revalidated, and a belief is the
- * Kin's own past judgment, never player testimony, a world fact or permission. And a row
- * may carry only the judging writer's labels (`CORE` source, `CORE`/`MODEL_SUGGESTED`
- * trust) — a byte that would promote player chat or another writer into memory is a
- * contract mismatch. Like the goal read this surface is a pure GET with no write partner;
- * the payload carries no `csrfToken`.
+ * The honesty properties are enforced at the seam rather than trusted from the server.
+ * Every packet must say `historical`: a remembered intention is not a current fact and must
+ * be revalidated, a belief is the Kin's own past judgment, never player testimony, a world
+ * fact or permission, and a place is where a step once stood, not the current position or a
+ * walk target. A place packet also keeps the reader's world scope: its profile name, and
+ * the warning that one profile is not one save. And a row may carry only the judging
+ * writer's labels (`CORE` source, `CORE`/`MODEL_SUGGESTED` trust for intentions and beliefs,
+ * `CORE` for places) — a byte that would promote player chat or another writer into memory
+ * is a contract mismatch. Like the goal read this surface is a pure GET with no write
+ * partner; the payload carries no `csrfToken`.
  */
 export const MEMORY_SCHEMA_VERSION = "kin-dashboard-memory/1.0.0";
 
@@ -698,9 +700,56 @@ export interface BeliefMemory {
   readonly records: readonly BeliefRecord[];
 }
 
+/** A place packet can also say that no current world was named, which the other readers never do. */
+export type PlacePacketStatus = MemoryPacketStatus | "world_unknown";
+
+export interface PlaceCoordinates {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/**
+ * One place a step concluded at. The coordinates are the block floor of the reading the
+ * verdict was taken on, not the Kin's position now and not a target the model may name.
+ * The profile id is the reader's world scope; it names the endpoint the run joined, never
+ * the save that answered.
+ */
+export interface PlaceRecord {
+  readonly eventId: string;
+  readonly eventPosition: number;
+  readonly runId: string;
+  readonly observedAtUtc: string;
+  readonly source: "CORE";
+  readonly trustClass: "CORE";
+  readonly skill: string;
+  readonly result: string;
+  readonly place: PlaceCoordinates;
+  readonly serverProfileId: string;
+}
+
+export interface PlaceMemory {
+  readonly retrieverVersion: "place-history-v1";
+  readonly status: PlacePacketStatus;
+  readonly freshness: "historical";
+  readonly currentWorldApplicability: "same_profile" | "unknown";
+  readonly worldIdentity: "unconfirmed" | "unknown";
+  readonly worldIdentityReason: "profile_is_not_a_save_key" | "current_profile_unnamed";
+  readonly anchor: { readonly kind: "world_scope"; readonly value: string };
+  readonly scanLimit: number;
+  readonly recordLimit: number;
+  readonly recordsOmittedWithinScan: number;
+  readonly recordsFromOtherWorlds: number;
+  readonly recordsWithoutWorld: number;
+  readonly skippedUnreadable: number;
+  readonly records: readonly PlaceRecord[];
+}
+
 export interface MemoryInfo {
   readonly commitments: CommitmentMemory;
   readonly beliefs: BeliefMemory;
+  /** Absent only when an older Gateway projection did not carry the member. */
+  readonly places: Field<PlaceMemory>;
   readonly observedAt: string;
   readonly staleAfterMs: number;
 }

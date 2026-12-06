@@ -20,6 +20,7 @@ from minekin_core.application.ports.event_store import JsonValue, payload_digest
 from minekin_core.cli.session import mind_for_run
 
 WORLD = "local-1201"
+REVISION = "a" * 64
 _ids = itertools.count(1)
 
 
@@ -62,12 +63,12 @@ def _insert(
         )
 
 
-def _world(database: Path, run_id: str, profile: str = WORLD) -> None:
+def _world(database: Path, run_id: str, profile: str = WORLD, revision: str = REVISION) -> None:
     _insert(
         database,
         event_type=AUTH_POLICY_FROZEN,
         run_id=run_id,
-        payload={"server_profile_id": profile, "server_profile_revision": "1"},
+        payload={"server_profile_id": profile, "server_profile_revision": revision},
     )
 
 
@@ -300,6 +301,27 @@ def test_same_profile_places_are_carried_as_unconfirmed_world_memory(tmp_path: P
     assert packet["world_identity"] == "unconfirmed"
     assert packet["world_identity_reason"] == "profile_is_not_a_save_key"
     assert _places(packet) == [{"x": 1, "y": 64, "z": 1}]
+
+
+def test_resaving_the_same_target_keeps_its_places_because_the_name_is_the_scope(
+    tmp_path: Path,
+) -> None:
+    """The revision fingerprints the profile document, not the world it names.
+
+    Saving the same endpoint again changes the authorization text and therefore
+    the document digest while the profile name stays. Scoping on the revision
+    would drop every earlier place each time the operator saved that server again.
+    """
+
+    database = _database(tmp_path)
+    _world(database, "run-a", revision="a" * 64)
+    _world(database, "run-b", revision="b" * 64)
+    _step(database, "run-a", {"x": 1, "y": 64, "z": 1})
+    _step(database, "run-b", {"x": 2, "y": 64, "z": 2})
+
+    packet = recall_place_history(database, kin_id="kin-one", current_server_profile_id=WORLD)
+
+    assert _places(packet) == [{"x": 2, "y": 64, "z": 2}, {"x": 1, "y": 64, "z": 1}]
 
 
 def test_an_unnamed_current_profile_has_no_world_identity(tmp_path: Path) -> None:

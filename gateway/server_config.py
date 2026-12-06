@@ -125,6 +125,41 @@ def save_from_request(root: Path, *, body: Mapping[str, Any]) -> tuple[int, dict
     }
 
 
+def profile_id_for(host: str, port: int) -> str:
+    """The profile name one saved endpoint freezes into its runs.
+
+    The profile id is the only world scope a run records, and the place reader
+    compares it as an exact string. One constant name for every saved server
+    would let one endpoint's coordinates answer under another. Deriving the name
+    from the endpoint keeps it stable when the same server is saved again and
+    changes it when the target changes; it is not a save key either way.
+    """
+
+    return f"dashboard-server-{hashlib.sha256(f'{host}:{port}'.encode()).hexdigest()[:16]}"
+
+
+def saved_profile_id(root: Path) -> str:
+    """The name the saved target would freeze, or empty when none can be named.
+
+    An unsaved, unreadable or malformed settings row has no name this read may
+    compare against. The empty string is what `recall_place_history` calls
+    `world_unknown`: no coordinates rather than a guess at which world they
+    belonged to.
+    """
+
+    try:
+        _revision, fields = _settings(root)
+    except (sqlite3.Error, OSError):
+        return ""
+    if fields is None:
+        return ""
+    try:
+        validated = _validated_fields(fields)
+    except ValueError:
+        return ""
+    return profile_id_for(validated["host"], validated["port"])
+
+
 def profile_snapshot(
     root: Path, fields: dict[str, Any], revision: int, *, minecraft_version: str | None = None
 ) -> Path:
@@ -136,7 +171,7 @@ def profile_snapshot(
         versions = [minecraft_version]
     document = {
         "schema_version": 2,
-        "profile_id": "dashboard-server",
+        "profile_id": profile_id_for(fields["host"], fields["port"]),
         **fields,
         "auth_mode": "offline",
         "resource_pack_policy": "deny",
