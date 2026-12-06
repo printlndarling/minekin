@@ -25,7 +25,7 @@ from minekin_core.cli.auto_session import prepare_auto_bundle_start
 from minekin_core.cli.init import run_root
 from minekin_core.cli.session import select_kin, start_and_supervise, stop_session
 from minekin_core.cli.status import ObservedState, read_status
-from minekin_core.config import forwarded_environment, java_executable, load_local_environment
+from minekin_core.config import forwarded_environment, java_executable
 from minekin_core.domain.decision_policy import (
     DECISION_POLICY_VARIABLE,
     KNOWN_POLICIES,
@@ -33,7 +33,7 @@ from minekin_core.domain.decision_policy import (
 )
 from minekin_core.domain.errors import MinekinError
 from minekin_core.domain.model_access import model_config
-from minekin_core.domain.operator_config import apply_operator_config, load_operator_config
+from minekin_core.domain.operator_config import launch_environment
 
 START_PATH = "/api/v1/dashboard/session/start"
 JOB_PATH = "/api/v1/dashboard/session/job"
@@ -243,13 +243,13 @@ class SessionJobs:
                 probe["revision"],
                 minecraft_version=probe["minecraftVersion"],
             )
-            env = dict(os.environ)
-            load_local_environment(env)
-            # The name already in the captured environment -- exported by the shell or read
-            # from the env file -- outranks the saved document, the same precedence
-            # `apply_operator_config` applies below. Recorded only as its source word.
-            policy_from_environment = DECISION_POLICY_VARIABLE in env
-            applied = apply_operator_config(load_operator_config(self.root), env)
+            launch = launch_environment(self.root)
+            if launch.error is not None:
+                raise launch.error
+            env = launch.environment
+            # The shell and the env file outrank the saved document; only the source
+            # word is recorded, never a value.
+            policy_origin = launch.origin(DECISION_POLICY_VARIABLE)
             # Validate the captured configuration without changing Gateway's process environment.
             model_config(env)
             try:
@@ -266,8 +266,8 @@ class SessionJobs:
                 )
             policy_source = (
                 "environment"
-                if policy_from_environment
-                else ("config" if DECISION_POLICY_VARIABLE in applied else "default")
+                if policy_origin in {"shell", "file"}
+                else ("config" if policy_origin == "config" else "default")
             )
             java = java_executable(env)
             directory = self._directory()

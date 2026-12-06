@@ -1,10 +1,42 @@
 import type { KinReadAdapter } from "../domain/adapter";
+import type { GoalFieldOrigin, GoalInfo } from "../domain/model";
 import { useGoalRead } from "../hooks/useGoalController";
 import { Panel } from "../components/Panel";
 import styles from "./goal.module.css";
 
-const SOURCE_NOTE =
-  "这是下次运行使用的已存目标。合成计划显示总材料预算（非背包已有），包含需要制作的工作台；实际进展请查看会话动作记录。";
+const FIELD_LABELS: Record<GoalFieldOrigin, string> = {
+  goal_product_id: "产物",
+  goal_quantity: "数量",
+  goal_source_item_id: "来源物品",
+  goal_direction: "说明",
+};
+
+/**
+ * Where the goal the panel shows came from, in the operator's words. The read
+ * resolves the same sources a launch does, so this sentence has to be a fact
+ * about that resolution, not a restatement of the config page. The cases are
+ * kept apart because they call for different actions: change the config page,
+ * change the env file or shell, or set a product at all.
+ */
+export function goalSourceNote(goal: GoalInfo): string {
+  if (goal.loadError !== null || goal.environmentError !== null || goal.goalError !== null) {
+    return "";
+  }
+  const fields = goal.fieldsFromEnvironment.map((field) => FIELD_LABELS[field]);
+  if (!goal.configured) {
+    return fields.length === 0
+      ? "启动环境和保存设置都没有给出目标产物，所以下次运行没有目标。"
+      : `启动环境写了${fields.join("、")}，但没有可用的目标产物，所以下次运行没有目标。`;
+  }
+  if (fields.length === 0) {
+    return "这是下次运行使用的目标，启动环境没有覆盖其中任何一项；配置页修改的是保存的设置。";
+  }
+  const all = fields.length === Object.keys(FIELD_LABELS).length;
+  if (all) {
+    return "下次运行使用的目标全部来自启动环境；配置页只改保存的设置，不会覆盖这些值。";
+  }
+  return `下次运行使用的目标里，${fields.join("、")}来自启动环境；同一项以启动环境为准，配置页只改保存的设置。`;
+}
 
 export function goalIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
   const at = Date.parse(observedAt);
@@ -31,9 +63,9 @@ export function boundaryCopy(precondition: string): string {
 
 /**
  * The 任务 page. It consumes the pure goal read (`gateway/goal_read.py`) through the adapter seam and
- * renders exactly what that document claims: the standing milestone, the gross build plan the curated
- * catalog implies, or — when the goal stops short of a runnable plan — the one named boundary that
- * says why (an out-of-cover recipe, or a grid this build cannot yet open).
+ * renders exactly what that document claims: the goal a launch would use, the gross build plan the
+ * curated catalog implies, or — when the goal stops short of a runnable plan — the one named boundary
+ * that says why (an out-of-cover recipe, or a grid this build cannot yet open).
  * There is no write here; a goal is set on the config page, and this panel deliberately reports no live
  * progress (the read carries gross counts, never a bag snapshot) so it can neither fake advancement nor
  * leak a token the seam already refuses to surface.
@@ -44,7 +76,7 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
   return (
     <Panel
       title="任务 · 目标与合成计划"
-      note="查看已保存的目标与合成材料预算。前往配置页修改目标。"
+      note="查看下次运行会使用的目标与合成材料预算。配置页修改保存的目标；启动环境里的设置优先。"
       testId="panel-goal"
     >
       {isLoading && goal === null ? (
@@ -63,7 +95,19 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
         <>
           {goal.loadError !== null ? (
             <p className={styles.loadError} data-testid="goal-load-error">
-              已存目标无法解析：{goal.loadError}。这里按空状态呈现，配置页保存一份干净文档后即恢复。
+              保存的目标设置读不出来：{goal.loadError}。下次运行无法确定目标，配置页保存一份干净的设置后重读。
+            </p>
+          ) : null}
+
+          {goal.environmentError !== null ? (
+            <p className={styles.loadError} data-testid="goal-environment-error">
+              启动环境文件读不出来：{goal.environmentError}。下次运行无法确定目标，修正或移除该文件后重读。
+            </p>
+          ) : null}
+
+          {goal.goalError !== null ? (
+            <p className={styles.loadError} data-testid="goal-goal-error">
+              启动环境与保存设置合并后的目标无法使用：{goal.goalError}。下次运行无法确定目标，修正后重读。
             </p>
           ) : null}
 
@@ -74,9 +118,11 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
           </p>
 
           {goal.configured === false ? (
-            <p className={styles.empty} data-testid="goal-empty">
-              尚未设置目标。在配置页填写产物、数量、来源物品与说明并保存后，这里会显示对应的里程碑与合成计划。
-            </p>
+            goal.loadError === null && goal.environmentError === null && goal.goalError === null ? (
+              <p className={styles.empty} data-testid="goal-empty">
+                还没有可用的目标产物。配置页保存的目标会在下次运行使用；启动环境里设置的目标项优先。
+              </p>
+            ) : null
           ) : (
             <>
               <div className={styles.milestone} data-testid="goal-milestone">
@@ -125,14 +171,18 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
                     ))}
                   </ol>
                   <p className={styles.planCaveat}>
-                    「需 N 个（总量）」是该目标推得的总量、非背包已有；「每批 ×M」是单次合成的消耗。二者都不是执行确认。
+                    「需 N 个（总量）」是该目标推得的总量、非背包已有；「每批 ×M」是单次合成的消耗。二者都不是执行确认；实际进展请查看会话动作记录。
                   </p>
                 </div>
               ) : null}
             </>
           )}
 
-          <p className={styles.stability}>{SOURCE_NOTE}</p>
+          {goalSourceNote(goal) !== "" ? (
+            <p className={styles.stability} data-testid="goal-source-note">
+              {goalSourceNote(goal)}
+            </p>
+          ) : null}
         </>
       )}
     </Panel>

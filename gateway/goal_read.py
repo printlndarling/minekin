@@ -1,4 +1,10 @@
-"""Project the saved goal and its curated material plan, including wider-grid prerequisites.
+"""Project the goal a managed launch would use and its curated material plan.
+
+The saved document is what the config page edits, but the shell and the local env
+file outrank it. This read resolves the same three sources through
+`effective_goal`, so the page cannot call the saved product the next run's goal
+when the environment named a different one. Each goal field carries whether the
+environment supplied it.
 
 The catalog supplies public recipe knowledge, not current inventory or live completion. A known
 wider-grid enabler is costed into the plan; an unsupported recipe or grid remains a named boundary.
@@ -8,13 +14,11 @@ No read starts a session or performs a game action.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final
 
+from gateway.effective_goal import effective_goal
 from gateway.readmodel import STALE_AFTER_MS
 from minekin_core.application.ports.clock import Clock
-from minekin_core.domain.errors import MinekinError
-from minekin_core.domain.goal_spec import Milestone
-from minekin_core.domain.operator_config import OperatorConfig, load_operator_config
 from minekin_core.domain.recipe_catalog import (
     CRAFT_GRID_TOO_SMALL,
     PLAYER_GRID_SIDE,
@@ -25,45 +29,32 @@ from minekin_core.domain.recipe_catalog import (
     plan_needs_larger_grid,
 )
 
-#: The read that projects the operator's saved goal. It is a GET only — setting a goal stays
+#: The read that projects the goal a launch would use. It is a GET only — setting a goal stays
 #: the config write's job, so this path cannot become a fourth hole in the write-refusing face.
 GOAL_PATH: Final = "/api/v1/dashboard/goal"
 
-SCHEMA: Final = "kin-dashboard-goal/1.0.0"
+SCHEMA: Final = "kin-dashboard-goal/1.1.0"
 
 
 def goal_read(root: Path, *, clock: Clock, csrf_token: str) -> dict[str, Any]:
-    """Read the saved milestone and gross recipe costs, never fabricated live progress."""
+    """Read the effective milestone and gross recipe costs, never fabricated live progress."""
 
-    load_error: str | None = None
-    try:
-        config = load_operator_config(root)
-    except MinekinError as error:
-        config = OperatorConfig()
-        load_error = error.safe_message
-
-    raw_fields = config.as_document()["fields"]
-    assert isinstance(raw_fields, dict)  # the document's own shape; runtime guard
-    fields = cast("dict[str, Any]", raw_fields)  # narrowed for the projection
+    goal = effective_goal(root)
 
     base = {
         "schemaVersion": SCHEMA,
-        "loadError": load_error,
+        "loadError": goal.saved_config_error,
+        "environmentError": goal.environment_file_error,
+        "goalError": goal.goal_error,
+        "fieldsFromEnvironment": list(goal.fields_from_environment),
         "csrfToken": csrf_token,
         "observedAt": clock.utc_now().isoformat(),
         "staleAfterMs": STALE_AFTER_MS,
     }
 
-    product = str(fields.get("goal_product_id", ""))
-    if not product:
+    milestone = goal.milestone
+    if milestone is None:
         return {**base, "configured": False, "milestone": None, "plan": None, "precondition": None}
-
-    milestone = Milestone(
-        product_id=product,
-        quantity=int(fields.get("goal_quantity") or 1),
-        source_item_id=str(fields.get("goal_source_item_id", "")),
-        direction=str(fields.get("goal_direction", "")),
-    )
     planned = build_plan(
         milestone.product_id, quantity=milestone.quantity, grid_side=PLAYER_GRID_SIDE
     )

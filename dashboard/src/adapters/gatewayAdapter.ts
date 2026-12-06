@@ -24,6 +24,7 @@ import {
   type Field,
   type FieldGapStatus,
   type GoalAssociation,
+  type GoalFieldOrigin,
   type GoalHistoryMemory,
   type GoalHistoryRecord,
   type GoalHistoryStatus,
@@ -53,6 +54,7 @@ import {
   type IdentityViewSnapshot,
   type KinRuntimeState,
   type KinSnapshot,
+  type LaunchGoalAnchor,
   type LinkState,
   type MediaStreamRef,
   type PauseRequest,
@@ -64,7 +66,6 @@ import {
   type RecipeIngredient,
   type RecipeRow,
   type RecordedSessionPhase,
-  type SavedGoalAnchor,
   type ResumeRequest,
   type SelfState,
   type SessionControlInfo,
@@ -1363,11 +1364,45 @@ function parseGoalPlan(raw: unknown, issues: string[]): GoalPlanStep[] | null {
   return out;
 }
 
+const GOAL_FIELD_ORIGINS: readonly GoalFieldOrigin[] = [
+  "goal_product_id",
+  "goal_quantity",
+  "goal_source_item_id",
+  "goal_direction",
+];
+
+function parseGoalFieldOrigins(raw: unknown, issues: string[]): GoalFieldOrigin[] | null {
+  if (!Array.isArray(raw)) {
+    issues.push("$.fieldsFromEnvironment: 期望数组");
+    return null;
+  }
+  const out: GoalFieldOrigin[] = [];
+  for (const [index, value] of raw.entries()) {
+    const field = oneOf(value, GOAL_FIELD_ORIGINS);
+    if (field === null) {
+      issues.push(`$.fieldsFromEnvironment[${index}]: 未知目标字段`);
+      return null;
+    }
+    if (out.includes(field)) {
+      issues.push(`$.fieldsFromEnvironment[${index}]: 重复目标字段`);
+      return null;
+    }
+    out.push(field);
+  }
+  return out;
+}
+
 /**
  * The goal read `gateway/goal_read.py::goal_read` answers: a flat document decoded whole or not at
  * all, so a missing field is a `contract_mismatch` rather than a partial fill. `csrfToken` is present
  * on the wire but deliberately NOT returned — this is a pure GET with no write to guard, and keeping
  * the token out of the seam is what stops a panel from ever rendering it.
+ *
+ * The document resolves the goal a launch would use: the environment outranks the saved document,
+ * and `fieldsFromEnvironment` names the fields the environment supplied. The three read errors are
+ * kept apart (`loadError` for the saved document, `environmentError` for the env file, `goalError`
+ * for refused merged values), and at most one may be present. Any error answers with the empty
+ * projection, because a launch would not get a goal from settings it could not read or refused.
  *
  * The document's own invariant is enforced here rather than trusted: `configured: false` answers with
  * a null milestone/plan/precondition, while `configured: true` carries a milestone AND exactly one of
@@ -1385,6 +1420,19 @@ export function decodeGoalPayload(raw: unknown): GoalDecode {
   if (configured === null) issues.push("$.configured: 缺失或非布尔");
   const loadError = asNullableString(rec.loadError);
   if (loadError === undefined) issues.push("$.loadError: 缺失或既非字符串也非 null");
+  const environmentError = asNullableString(rec.environmentError);
+  if (environmentError === undefined) {
+    issues.push("$.environmentError: 缺失或既非字符串也非 null");
+  }
+  const goalError = asNullableString(rec.goalError);
+  if (goalError === undefined) issues.push("$.goalError: 缺失或既非字符串也非 null");
+  const fieldsFromEnvironment = parseGoalFieldOrigins(rec.fieldsFromEnvironment, issues);
+  const errors = [loadError, environmentError, goalError].filter(
+    (value): value is string => typeof value === "string",
+  );
+  if (errors.length > 1) {
+    issues.push("$: loadError、environmentError 与 goalError 至多一个");
+  }
   const observedAt = asString(rec.observedAt);
   if (observedAt === null) issues.push("$.observedAt: 缺失或非字符串");
   const staleAfterMs = asNumber(rec.staleAfterMs);
@@ -1397,6 +1445,9 @@ export function decodeGoalPayload(raw: unknown): GoalDecode {
   let plan: GoalPlanStep[] | null = null;
   let precondition: string | null = null;
 
+  if (errors.length > 0 && configured === true) {
+    issues.push("$: 有读取错误时不能同时给出已配置目标");
+  }
   if (configured === false) {
     if (milestoneRaw !== null || planRaw !== null || preconditionRaw !== null) {
       issues.push("$: 未配置目标时 milestone/plan/precondition 必须全为 null");
@@ -1428,6 +1479,9 @@ export function decodeGoalPayload(raw: unknown): GoalDecode {
       plan,
       precondition,
       loadError: (loadError as string | null) ?? null,
+      environmentError: (environmentError as string | null) ?? null,
+      goalError: (goalError as string | null) ?? null,
+      fieldsFromEnvironment: fieldsFromEnvironment as GoalFieldOrigin[],
       observedAt: observedAt as string,
       staleAfterMs: staleAfterMs as number,
     },
@@ -1635,6 +1689,7 @@ const LAST_SESSION_WORLD_REASONS = [
 const LAST_SESSION_ABSENT_GAP =
   "本次读数来自早于上次会话成员的 Gateway 字节，未携带上次会话记录，不能据此判断 Kin 有没有启动过会话。";
 const GOAL_ANCHOR_STATES = ["configured", "not_configured", "unreadable"] as const;
+const GOAL_ANCHOR_SOURCES = ["environment", "config", "none"] as const;
 const GOAL_HISTORY_STATUSES: readonly GoalHistoryStatus[] = [
   "found",
   "not_retrieved",
@@ -2517,38 +2572,55 @@ function parseLastSessionPacket(
   };
 }
 
-function parseSavedGoalAnchor(
+function parseLaunchGoalAnchor(
   raw: unknown,
   path: string,
   issues: string[],
-): SavedGoalAnchor | null {
+): LaunchGoalAnchor | null {
   const rec = asRecord(raw);
   if (rec === null) {
     issues.push(`${path}: 期望目标锚点对象`);
     return null;
   }
   if (
-    Object.keys(rec).length !== 3 ||
-    rec.kind !== "saved_goal" ||
+    Object.keys(rec).length !== 4 ||
+    rec.kind !== "launch_goal" ||
     !("state" in rec) ||
-    !("productId" in rec)
+    !("productId" in rec) ||
+    !("source" in rec)
   ) {
-    issues.push(`${path}: 必须恰好带 kind=saved_goal、state 与 productId`);
+    issues.push(`${path}: 必须恰好带 kind=launch_goal、state、productId 与 source`);
     return null;
   }
   const state = oneOf(rec.state, GOAL_ANCHOR_STATES);
   if (state === null) issues.push(`${path}.state: 未知取值`);
+  const source = oneOf(rec.source, GOAL_ANCHOR_SOURCES);
+  if (source === null) issues.push(`${path}.source: 未知取值`);
   const productId = asString(rec.productId);
   if (productId === null || productId.length > 512) {
     issues.push(`${path}.productId: 缺失、非字符串或超长`);
   }
   const mismatch =
-    productId !== null && (state === "configured") === (productId === "");
+    productId !== null &&
+    state !== null &&
+    source !== null &&
+    ((state === "configured") !== (productId !== "") ||
+      (state === "configured") !== (source !== "none"));
   if (mismatch) {
-    issues.push(`${path}.productId: 配置了目标时必须非空，没配置或读不出来时必须为空`);
+    issues.push(
+      `${path}: 配置了目标时必须带非空 productId 和 environment/config 来源，其他状态必须为空和 none`,
+    );
   }
-  if (state === null || productId === null || productId.length > 512 || mismatch) return null;
-  return { kind: "saved_goal", state, productId };
+  if (
+    state === null ||
+    source === null ||
+    productId === null ||
+    productId.length > 512 ||
+    mismatch
+  ) {
+    return null;
+  }
+  return { kind: "launch_goal", state, productId, source };
 }
 
 function parseGoalHistoryAnchor(
@@ -2814,7 +2886,7 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
     issues.push("$: goalAnchor 与 goalHistory 必须同时存在");
   }
   const anchorPacket = hasAnchor
-    ? parseSavedGoalAnchor(rec.goalAnchor, "$.goalAnchor", issues)
+    ? parseLaunchGoalAnchor(rec.goalAnchor, "$.goalAnchor", issues)
     : null;
   const historyPacket = hasHistory
     ? parseGoalHistoryPacket(rec.goalHistory, "$.goalHistory", issues)
@@ -2825,7 +2897,7 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
         issues.push("$.goalHistory: 已配置目标时不能读成 no_anchor");
       }
       if (historyPacket.anchor.value !== anchorPacket.productId) {
-        issues.push("$.goalHistory.anchor: 与保存的产物不一致");
+        issues.push("$.goalHistory.anchor: 与启动目标的产物不一致");
       }
     } else {
       if (historyPacket.status !== "no_anchor") {
@@ -2836,11 +2908,11 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
       }
     }
   }
-  const goalAnchorField: Field<SavedGoalAnchor> | null = hasAnchor
+  const goalAnchorField: Field<LaunchGoalAnchor> | null = hasAnchor
     ? anchorPacket === null
       ? null
       : filled(anchorPacket)
-    : gapField<SavedGoalAnchor>("not_wired", GOAL_HISTORY_ABSENT_GAP);
+    : gapField<LaunchGoalAnchor>("not_wired", GOAL_HISTORY_ABSENT_GAP);
   const goalHistoryField: Field<GoalHistoryMemory> | null = hasHistory
     ? historyPacket === null
       ? null

@@ -536,12 +536,22 @@ export interface SessionStartResult { readonly jobId: string; readonly phase: "p
  * The projection carries NO live progress: Core's ledger holds per-step `goal` strings, not a live
  * inventory snapshot, so `plan` counts are gross (what the goal implies), never how many the bag
  * already holds. `configured: false` with null milestone/plan/precondition is the honest empty
- * state (no goal saved), not a fault; a hand-edited unreadable document surfaces through `loadError`
- * with the same empty projection, mirroring `config_read`.
+ * state, not a fault. The read resolves the same three sources a launch does — the shell, the
+ * local env file, the saved document, in that order — and `fieldsFromEnvironment` says which
+ * goal fields the environment supplied. A source that cannot be read, or merged values a launch
+ * would refuse, surfaces through its own error member with the same empty projection; the three
+ * errors are kept apart because they call for different operator actions.
  */
-export const GOAL_SCHEMA_VERSION = "kin-dashboard-goal/1.0.0";
+export const GOAL_SCHEMA_VERSION = "kin-dashboard-goal/1.1.0";
 
-/** The saved milestone as the read projects it; `direction` carries Core's derived label. */
+/** The goal fields whose source the read reports, in the saved document's names. */
+export type GoalFieldOrigin =
+  | "goal_product_id"
+  | "goal_quantity"
+  | "goal_source_item_id"
+  | "goal_direction";
+
+/** The milestone a launch would work toward; `direction` carries Core's derived label. */
 export interface GoalMilestone {
   readonly productId: string;
   readonly quantity: number;
@@ -566,7 +576,13 @@ export interface GoalInfo {
   readonly milestone: GoalMilestone | null;
   readonly plan: readonly GoalPlanStep[] | null;
   readonly precondition: string | null;
+  /** The saved document could not be read at all. */
   readonly loadError: string | null;
+  /** The local env file could not be read at all. */
+  readonly environmentError: string | null;
+  /** The merged goal values were refused by the resolver a launch uses. */
+  readonly goalError: string | null;
+  readonly fieldsFromEnvironment: readonly GoalFieldOrigin[];
   readonly observedAt: string;
   readonly staleAfterMs: number;
 }
@@ -644,7 +660,7 @@ export interface RecipeCoverageInfo {
  * is a contract mismatch. Like the goal read this surface is a pure GET with no write
  * partner; the payload carries no `csrfToken`.
  */
-export const MEMORY_SCHEMA_VERSION = "kin-dashboard-memory/1.0.0";
+export const MEMORY_SCHEMA_VERSION = "kin-dashboard-memory/1.1.0";
 
 /** What a reader could answer: rows found, an empty ledger, or the named reason it could not read. */
 export type MemoryPacketStatus = "found" | "not_retrieved" | "ledger_missing" | "ledger_unavailable";
@@ -817,16 +833,21 @@ export interface LastSessionMemory {
 
 export type GoalAnchorState = "configured" | "not_configured" | "unreadable";
 
+/** Where the product the goal history was searched for came from. */
+export type GoalAnchorSource = "environment" | "config" | "none";
+
 /**
- * Which product the goal-history member was searched for, and why there is none.
- * The recall itself can only answer `no_anchor`; this member separates a goal
- * that was never saved from one whose saved document could not be read.
- * `productId` is empty exactly when the state is not `configured`.
+ * Which product the goal-history member was searched for, where it came from,
+ * and why there is none. The recall itself can only answer `no_anchor`; this
+ * member separates a goal that was never set from one that was set but cannot
+ * be read or used. `productId` is empty exactly when the state is not
+ * `configured`, and `source` is `none` exactly then.
  */
-export interface SavedGoalAnchor {
-  readonly kind: "saved_goal";
+export interface LaunchGoalAnchor {
+  readonly kind: "launch_goal";
   readonly state: GoalAnchorState;
   readonly productId: string;
+  readonly source: GoalAnchorSource;
 }
 
 export type GoalHistoryStatus =
@@ -839,7 +860,7 @@ export type GoalHistoryStatus =
 export type GoalAssociation = "product" | "goal_product" | "legacy_goal_label";
 
 /**
- * One step the ledger associated with the saved goal's product. `association`
+ * One step the ledger associated with the goal's product. `association`
  * says which recorded fact made the link: the step made the product, the step
  * recorded this product as its goal, or an old goal label named it. The label
  * is the weakest of the three and never applies to a modded namespace.
@@ -861,8 +882,8 @@ export interface GoalHistoryRecord {
 }
 
 /**
- * The `goal-history-v1` packet: recent steps anchored on the saved goal's
- * product, newest first. It keeps the reader's own status, scan and record
+ * The `goal-history-v1` packet: recent steps anchored on the goal a launch would
+ * use, newest first. It keeps the reader's own status, scan and record
  * bounds, and omission counts. `currentWorldApplicability` is always `unknown`:
  * the reader matches on the product, not on a world profile.
  */
@@ -885,7 +906,7 @@ export interface MemoryInfo {
   /** Absent only when an older Gateway projection did not carry the member. */
   readonly places: Field<PlaceMemory>;
   /** Absent only when an older Gateway projection did not carry the member. */
-  readonly goalAnchor: Field<SavedGoalAnchor>;
+  readonly goalAnchor: Field<LaunchGoalAnchor>;
   /** Absent only when an older Gateway projection did not carry the member. */
   readonly goalHistory: Field<GoalHistoryMemory>;
   /** Absent only when an older Gateway projection did not carry the member. */

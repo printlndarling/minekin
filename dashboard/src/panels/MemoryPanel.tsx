@@ -12,12 +12,12 @@ import type {
   InputRelease,
   LastSessionMemory,
   LastSessionStatus,
+  LaunchGoalAnchor,
   MemoryPacketStatus,
   PlaceMemory,
   PlacePacketStatus,
   PlaceRecord,
   RecordedSessionPhase,
-  SavedGoalAnchor,
 } from "../domain/model";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
@@ -31,8 +31,8 @@ const SOURCE_NOTE =
  * materialized memories exactly as their readers carry them: unfinished commitments with their
  * due hints and citing rows, the Kin's current conclusions about named accounts with the chat
  * line each one was drawn from, the places earlier steps concluded at with their world scope,
- * the steps recently tried for the saved goal, and the last session's final phase and release
- * facts. No section is a summary, and none is a claim about the present — the page prints each
+ * the steps recently tried for the goal a launch would use, and the last session's final phase
+ * and release facts. No section is a summary, and none is a claim about the present — the page prints each
  * packet's own reading rule or scope and the counts of what its bound left out. An empty ledger
  * reads as "no record yet" rather than as an empty mind, and a failed read keeps the panel
  * mounted with the named reason instead of painting a memory.
@@ -54,7 +54,7 @@ export function MemoryPanel({
   return (
     <Panel
       title="记忆 · 承诺、信念与地点"
-      note="显示 Kin 在会话之间带着什么：未完成的承诺、对说过话的账号留下的结论、过去在哪些方块位置结束过步骤、为已保存目标试过哪些步骤，以及上一次会话写下的最后阶段。这些都是历史记录，不是当前世界事实，也不是动作许可。"
+      note="显示 Kin 在会话之间带着什么：未完成的承诺、对说过话的账号留下的结论、过去在哪些方块位置结束过步骤、为下次运行的目标试过哪些步骤，以及上一次会话写下的最后阶段。这些都是历史记录，不是当前世界事实，也不是动作许可。"
       testId="panel-memory"
     >
       {isLoading && memory === null ? (
@@ -134,7 +134,7 @@ export function MemoryPanel({
           <section className={styles.section} data-testid="memory-goal-history">
             <h3 className={styles.sectionHead}>这个目标最近的尝试</h3>
             <p className={styles.rule} data-testid="memory-goal-history-rule">
-              按已保存目标的产物，在账本里找最近的步骤，回答为这个目标试过什么、停在哪。它是历史读数，不是当前世界或背包，也不是动作许可。原因太长时只带前 240 字，完整文本仍在这一行记录的账本位置上。
+              按下次托管运行会使用的目标产物，在账本里找最近的步骤，回答为这个目标试过什么、停在哪。它是历史读数，不是当前世界或背包，也不是动作许可。原因太长时只带前 240 字，完整文本仍在这一行记录的账本位置上。
             </p>
             <GoalHistorySection anchor={memory.goalAnchor} history={memory.goalHistory} />
           </section>
@@ -393,28 +393,30 @@ export function goalAssociationText(association: GoalAssociation): string {
   }
 }
 
-function goalAnchorText(anchor: SavedGoalAnchor): string {
+function goalAnchorText(anchor: LaunchGoalAnchor): string {
   switch (anchor.state) {
     case "configured":
-      return `查找锚点：已保存目标的产物 ${anchor.productId}。`;
+      return anchor.source === "environment"
+        ? `查找锚点：启动环境里的目标产物 ${anchor.productId}。`
+        : `查找锚点：保存设置里的目标产物 ${anchor.productId}。`;
     case "not_configured":
-      return "还没有保存目标产物，所以没有可按目标查找的锚点。";
+      return "启动环境和保存设置都没有给出目标产物，所以没有可按目标查找的锚点。";
     case "unreadable":
-      return "已保存的目标设置读不出来，无法确定要按哪个产物查找。";
+      return "目标设置读不出来，或启动时会拒绝使用，无法确定要按哪个产物查找；原因在任务页。";
   }
 }
 
 /**
  * The goal-anchored packet, printed with the anchor it was searched for. The anchor
- * member separates "no goal was saved" from "the saved document could not be read";
- * the packet alone can only say `no_anchor` for both. The counts are the reader's
- * own, including rows its window left out and rows that failed their own digest.
+ * member separates "no goal was set" from "a goal was set but cannot be read or
+ * used"; the packet alone can only say `no_anchor` for both. The counts are the
+ * reader's own, including rows its window left out and rows that failed their own digest.
  */
 function GoalHistorySection({
   anchor,
   history,
 }: {
-  readonly anchor: Field<SavedGoalAnchor>;
+  readonly anchor: Field<LaunchGoalAnchor>;
   readonly history: Field<GoalHistoryMemory>;
 }) {
   if ("gap" in history) {

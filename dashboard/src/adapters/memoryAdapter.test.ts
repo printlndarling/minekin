@@ -177,9 +177,10 @@ function goalHistory(over: Record<string, unknown>): Record<string, unknown> {
 
 function goalAnchor(over: Record<string, unknown>): Record<string, unknown> {
   return {
-    kind: "saved_goal",
+    kind: "launch_goal",
     state: "configured",
     productId: "minecraft:wooden_pickaxe",
+    source: "config",
     ...over,
   };
 }
@@ -490,7 +491,7 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(decodeMemoryPayload(doc({ activeRunExcluded: "yes" })).ok).toBe(false);
   });
 
-  it("目标历史按保存的产物锚定，带出关联事实与读取计数", () => {
+  it("目标历史按启动目标的产物锚定，带出关联事实与读取计数", () => {
     const decoded = decodeMemoryPayload(doc({}));
 
     expect(decoded.ok).toBe(true);
@@ -498,9 +499,10 @@ describe("decodeMemoryPayload：整份解码", () => {
     const anchor = decoded.memory.goalAnchor;
     if (!("value" in anchor)) throw new Error("目标锚点应可读");
     expect(anchor.value).toEqual({
-      kind: "saved_goal",
+      kind: "launch_goal",
       state: "configured",
       productId: "minecraft:wooden_pickaxe",
+      source: "config",
     });
     const packet = decoded.memory.goalHistory;
     if (!("value" in packet)) throw new Error("目标历史应可读");
@@ -551,11 +553,11 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(decodeMemoryPayload(onlyHistory).ok).toBe(false);
   });
 
-  it("没有保存目标或目标设置读不出来时，锚点为空且历史是 no_anchor", () => {
+  it("没有目标或目标设置读不出来时，锚点为空且历史是 no_anchor", () => {
     for (const state of ["not_configured", "unreadable"]) {
       const decoded = decodeMemoryPayload(
         doc({
-          goalAnchor: goalAnchor({ state, productId: "" }),
+          goalAnchor: goalAnchor({ state, productId: "", source: "none" }),
           goalHistory: goalHistory({
             status: "no_anchor",
             anchor: { kind: "goal_scope", value: "" },
@@ -577,12 +579,41 @@ describe("decodeMemoryPayload：整份解码", () => {
         }),
       ).ok,
     ).toBe(false);
-    expect(
-      decodeMemoryPayload(doc({ goalAnchor: goalAnchor({ state: "not_configured" }) })).ok,
-    ).toBe(false);
+    // 没配置却带了产物：契约不符。
+    expect(decodeMemoryPayload(doc({ goalAnchor: goalAnchor({ state: "not_configured" }) })).ok).toBe(
+      false,
+    );
   });
 
-  it("目标历史的锚点必须与保存的产物一致", () => {
+  it("锚点记录产物来自启动环境还是保存设置", () => {
+    const decoded = decodeMemoryPayload(
+      doc({
+        goalAnchor: goalAnchor({ source: "environment" }),
+      }),
+    );
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const anchor = decoded.memory.goalAnchor;
+    if (!("value" in anchor)) throw new Error("目标锚点应可读");
+    expect(anchor.value.source).toBe("environment");
+  });
+
+  it("锚点来源与状态必须一致，未知来源或缺来源都整份拒解", () => {
+    const cases: Array<Record<string, unknown>> = [
+      goalAnchor({ source: "shell" }),
+      goalAnchor({ source: "none" }),
+      goalAnchor({ state: "not_configured", productId: "", source: "config" }),
+      goalAnchor({ state: "unreadable", productId: "", source: "environment" }),
+    ];
+    for (const anchor of cases) {
+      expect(decodeMemoryPayload(doc({ goalAnchor: anchor })).ok).toBe(false);
+    }
+    const missing = goalAnchor({});
+    delete missing.source;
+    expect(decodeMemoryPayload(doc({ goalAnchor: missing })).ok).toBe(false);
+  });
+
+  it("目标历史的锚点必须与启动目标的产物一致", () => {
     expect(
       decodeMemoryPayload(
         doc({ goalHistory: goalHistory({ anchor: { kind: "goal_scope", value: "minecraft:stick" } }) }),

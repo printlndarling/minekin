@@ -24,7 +24,17 @@ import pytest
 from gateway.goal_read import GOAL_PATH, SCHEMA, goal_read
 from gateway.server import GatewayServer, ReadRequestHandler, ReadService
 from minekin_core.application.ports.clock import FakeClock
-from minekin_core.domain.operator_config import OperatorConfig, save_operator_config
+from minekin_core.domain.goal_spec import (
+    GOAL_DIRECTION_VARIABLE,
+    GOAL_PRODUCT_VARIABLE,
+    GOAL_QUANTITY_VARIABLE,
+    GOAL_SOURCE_ITEM_VARIABLE,
+)
+from minekin_core.domain.operator_config import (
+    OperatorConfig,
+    config_path,
+    save_operator_config,
+)
 from minekin_core.domain.recipe_catalog import CRAFT_RECIPE_UNAVAILABLE
 
 TABLE = "minecraft:crafting_table"
@@ -34,10 +44,34 @@ PICKAXE = "minecraft:wooden_pickaxe"
 _TIMEOUT = 10
 
 
+@pytest.fixture(autouse=True)
+def _empty_launch_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test depends on the shell that happens to run it.
+
+    The read now resolves the same sources a launch does, so a developer with
+    `MINEKIN_GOAL_PRODUCT` exported would otherwise change what these tests see.
+    """
+
+    for name in (
+        GOAL_PRODUCT_VARIABLE,
+        GOAL_QUANTITY_VARIABLE,
+        GOAL_SOURCE_ITEM_VARIABLE,
+        GOAL_DIRECTION_VARIABLE,
+        "MINEKIN_ENV_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
 def _read(tmp_path: Path, fields: dict[str, Any]) -> dict[str, Any]:
     if fields:
         save_operator_config(tmp_path, OperatorConfig(**fields))
     return goal_read(tmp_path, clock=FakeClock(), csrf_token="token-abc")
+
+
+def _env_file(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "launch.env"
+    path.write_text(body, encoding="utf-8")
+    return path
 
 
 def test_an_unset_goal_reads_as_a_supported_empty_state(tmp_path: Path) -> None:
@@ -50,6 +84,103 @@ def test_an_unset_goal_reads_as_a_supported_empty_state(tmp_path: Path) -> None:
     assert document["precondition"] is None
     assert document["csrfToken"] == "token-abc"
     assert document["loadError"] is None
+    assert document["environmentError"] is None
+    assert document["goalError"] is None
+    assert document["fieldsFromEnvironment"] == []
+
+
+def test_the_environment_goal_outranks_the_saved_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page must show what the next run will work toward.
+
+    The saved document still says one product, but the env file names another.
+    A launch follows the environment, so the read does too, and it says which
+    field the environment supplied instead of calling the saved product the
+    one next run uses.
+    """
+
+    save_operator_config(tmp_path, OperatorConfig(goal_product_id=TABLE, goal_quantity=2))
+    path = _env_file(tmp_path, f"{GOAL_PRODUCT_VARIABLE}={PICKAXE}\n")
+    monkeypatch.setenv("MINEKIN_ENV_FILE", str(path))
+
+    document = _read(tmp_path, {})
+
+    assert document["configured"] is True
+    assert document["milestone"]["product_id"] == PICKAXE
+    assert document["milestone"]["quantity"] == 2
+    assert document["fieldsFromEnvironment"] == ["goal_product_id"]
+    assert document["loadError"] is None
+    assert document["environmentError"] is None
+    assert document["goalError"] is None
+
+
+def test_a_malformed_environment_goal_is_a_named_refusal_not_an_empty_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_operator_config(tmp_path, OperatorConfig(goal_product_id=TABLE))
+    path = _env_file(tmp_path, f"{GOAL_PRODUCT_VARIABLE}=Not An Id\n")
+    monkeypatch.setenv("MINEKIN_ENV_FILE", str(path))
+
+    document = _read(tmp_path, {})
+
+    assert document["configured"] is False
+    assert document["milestone"] is None
+    assert document["plan"] is None
+    assert document["precondition"] is None
+    assert document["goalError"] is not None
+    assert GOAL_PRODUCT_VARIABLE in document["goalError"]
+    assert document["fieldsFromEnvironment"] == ["goal_product_id"]
+    assert document["loadError"] is None
+    assert document["environmentError"] is None
+
+
+def test_an_unreadable_environment_file_is_named_separately_from_the_saved_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_operator_config(tmp_path, OperatorConfig(goal_product_id=TABLE))
+    path = tmp_path / "launch.env"
+    path.write_bytes(b"\xff\xfe")
+    monkeypatch.setenv("MINEKIN_ENV_FILE", str(path))
+
+    document = _read(tmp_path, {})
+
+    assert document["configured"] is False
+    assert document["milestone"] is None
+    assert document["environmentError"] is not None
+    assert document["loadError"] is None
+    assert document["goalError"] is None
+
+
+def test_an_unreadable_saved_document_keeps_its_own_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path(tmp_path).write_text("{ not json", encoding="utf-8")
+    path = _env_file(tmp_path, f"{GOAL_PRODUCT_VARIABLE}={PICKAXE}\n")
+    monkeypatch.setenv("MINEKIN_ENV_FILE", str(path))
+
+    document = _read(tmp_path, {})
+
+    assert document["configured"] is False
+    assert document["milestone"] is None
+    assert document["loadError"] is not None
+    assert document["environmentError"] is None
+    assert document["goalError"] is None
+    assert document["fieldsFromEnvironment"] == []
+
+
+def test_a_quantity_without_a_product_is_no_goal_and_names_the_quantity_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _env_file(tmp_path, f"{GOAL_QUANTITY_VARIABLE}=3\n")
+    monkeypatch.setenv("MINEKIN_ENV_FILE", str(path))
+
+    document = _read(tmp_path, {})
+
+    assert document["configured"] is False
+    assert document["milestone"] is None
+    assert document["goalError"] is None
+    assert document["fieldsFromEnvironment"] == ["goal_quantity"]
 
 
 def test_a_goal_within_the_cover_reads_back_its_milestone_and_gross_plan(tmp_path: Path) -> None:
