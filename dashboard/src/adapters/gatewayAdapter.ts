@@ -23,6 +23,10 @@ import {
   type EvidenceRef,
   type Field,
   type FieldGapStatus,
+  type GoalAssociation,
+  type GoalHistoryMemory,
+  type GoalHistoryRecord,
+  type GoalHistoryStatus,
   type GoalInfo,
   type GoalMilestone,
   type GoalPlanMaterial,
@@ -60,6 +64,7 @@ import {
   type RecipeIngredient,
   type RecipeRow,
   type RecordedSessionPhase,
+  type SavedGoalAnchor,
   type ResumeRequest,
   type SelfState,
   type SessionControlInfo,
@@ -1629,6 +1634,36 @@ const LAST_SESSION_WORLD_REASONS = [
 ] as const;
 const LAST_SESSION_ABSENT_GAP =
   "本次读数来自早于上次会话成员的 Gateway 字节，未携带上次会话记录，不能据此判断 Kin 有没有启动过会话。";
+const GOAL_ANCHOR_STATES = ["configured", "not_configured", "unreadable"] as const;
+const GOAL_HISTORY_STATUSES: readonly GoalHistoryStatus[] = [
+  "found",
+  "not_retrieved",
+  "no_anchor",
+  "ledger_missing",
+  "ledger_unavailable",
+];
+const GOAL_ASSOCIATIONS: readonly GoalAssociation[] = [
+  "product",
+  "goal_product",
+  "legacy_goal_label",
+];
+const GOAL_HISTORY_ABSENT_GAP =
+  "本次读数来自早于目标历史成员的 Gateway 字节，未携带目标历史的查找锚点和记录，不能据此判断这个目标有没有试过。";
+//: The exact member set `recall_goal_history` carries. A row with another key is a
+//: mismatch: this surface shows a step's evidence, not an open-ended payload.
+const GOAL_HISTORY_KEYS = [
+  "event_id",
+  "event_position",
+  "run_id",
+  "observed_at_utc",
+  "source",
+  "trust_class",
+  "skill",
+  "result",
+  "reason",
+  "product_id",
+  "association",
+] as const;;
 
 //: The exact key sets the three readers emit. A row carrying anything else is a mismatch:
 //: memory is not a place where another meaning (a permission, a preference, a world fact)
@@ -2482,6 +2517,250 @@ function parseLastSessionPacket(
   };
 }
 
+function parseSavedGoalAnchor(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): SavedGoalAnchor | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望目标锚点对象`);
+    return null;
+  }
+  if (
+    Object.keys(rec).length !== 3 ||
+    rec.kind !== "saved_goal" ||
+    !("state" in rec) ||
+    !("productId" in rec)
+  ) {
+    issues.push(`${path}: 必须恰好带 kind=saved_goal、state 与 productId`);
+    return null;
+  }
+  const state = oneOf(rec.state, GOAL_ANCHOR_STATES);
+  if (state === null) issues.push(`${path}.state: 未知取值`);
+  const productId = asString(rec.productId);
+  if (productId === null || productId.length > 512) {
+    issues.push(`${path}.productId: 缺失、非字符串或超长`);
+  }
+  const mismatch =
+    productId !== null && (state === "configured") === (productId === "");
+  if (mismatch) {
+    issues.push(`${path}.productId: 配置了目标时必须非空，没配置或读不出来时必须为空`);
+  }
+  if (state === null || productId === null || productId.length > 512 || mismatch) return null;
+  return { kind: "saved_goal", state, productId };
+}
+
+function parseGoalHistoryAnchor(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): { readonly kind: "goal_scope"; readonly value: string } | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望目标范围对象`);
+    return null;
+  }
+  if (Object.keys(rec).length !== 2 || rec.kind !== "goal_scope" || !("value" in rec)) {
+    issues.push(`${path}: 必须恰好带 kind=goal_scope 与 value`);
+    return null;
+  }
+  const value = asString(rec.value);
+  if (value === null || value.length > 512) {
+    issues.push(`${path}.value: 缺失、非字符串或超长`);
+    return null;
+  }
+  return { kind: "goal_scope", value };
+}
+
+function parseGoalHistoryRecord(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): GoalHistoryRecord | null {
+  const rec = memoryRow(raw, path, issues, GOAL_HISTORY_KEYS);
+  if (rec === null) return null;
+  const eventId = asNullableString(rec.event_id);
+  if (eventId === undefined || (eventId !== null && (eventId === "" || eventId.length > 128))) {
+    issues.push(`${path}.event_id: 缺失、类型不符、为空或超长`);
+  }
+  const eventPosition = asInteger(rec.event_position);
+  if (eventPosition === null || eventPosition < 1) {
+    issues.push(`${path}.event_position: 缺失或不是正整数`);
+  }
+  const runId = asNullableString(rec.run_id);
+  if (runId === undefined || (runId !== null && !PLACE_RUN_ID.test(runId))) {
+    issues.push(`${path}.run_id: 缺失、类型不符或不是运行的引用形状`);
+  }
+  const observedAtUtc = asString(rec.observed_at_utc);
+  if (
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc)
+  ) {
+    issues.push(`${path}.observed_at_utc: 缺失或不是带时区的时刻`);
+  }
+  if (rec.source !== "CORE") {
+    issues.push(`${path}.source: 目标历史的写者必须是 CORE`);
+  }
+  if (rec.trust_class !== "CORE") {
+    issues.push(`${path}.trust_class: 目标历史的信任标签必须是 CORE`);
+  }
+  const skill = asString(rec.skill);
+  if (skill === null || skill.length > 240) {
+    issues.push(`${path}.skill: 缺失、非字符串或超长`);
+  }
+  const result = asString(rec.result);
+  if (result === null || result.length > 240) {
+    issues.push(`${path}.result: 缺失、非字符串或超长`);
+  }
+  const reason = asString(rec.reason);
+  if (reason === null || reason.length > 240) {
+    issues.push(`${path}.reason: 缺失、非字符串或超长`);
+  }
+  const productId = asString(rec.product_id);
+  if (productId === null || productId.length > 128) {
+    issues.push(`${path}.product_id: 缺失、非字符串或超长`);
+  }
+  const association = oneOf(rec.association, GOAL_ASSOCIATIONS);
+  if (association === null) {
+    issues.push(`${path}.association: 未知取值`);
+  }
+  if (
+    eventId === undefined ||
+    eventPosition === null ||
+    eventPosition < 1 ||
+    runId === undefined ||
+    (runId !== null && !PLACE_RUN_ID.test(runId)) ||
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc) ||
+    rec.source !== "CORE" ||
+    rec.trust_class !== "CORE" ||
+    skill === null ||
+    skill.length > 240 ||
+    result === null ||
+    result.length > 240 ||
+    reason === null ||
+    reason.length > 240 ||
+    productId === null ||
+    productId.length > 128 ||
+    association === null
+  ) {
+    return null;
+  }
+  return {
+    eventId,
+    eventPosition,
+    runId,
+    observedAtUtc,
+    source: "CORE",
+    trustClass: "CORE",
+    skill,
+    result,
+    reason,
+    productId,
+    association,
+  };
+}
+
+function parseGoalHistoryPacket(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): GoalHistoryMemory | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望目标历史包对象`);
+    return null;
+  }
+  if (rec.retriever_version !== "goal-history-v1") {
+    issues.push(`${path}.retriever_version: 期望 goal-history-v1`);
+  }
+  if (rec.freshness !== "historical") {
+    issues.push(`${path}.freshness: 目标历史必须是 historical，不是当前事实`);
+  }
+  if (rec.current_world_applicability !== "unknown") {
+    issues.push(`${path}.current_world_applicability: 按产物查找的历史不携带世界适用性`);
+  }
+  const status = oneOf(rec.status, GOAL_HISTORY_STATUSES);
+  if (status === null) issues.push(`${path}.status: 未知取值`);
+  const anchor = parseGoalHistoryAnchor(rec.anchor, `${path}.anchor`, issues);
+  const scanLimit = asInteger(rec.scan_limit);
+  if (scanLimit === null || scanLimit < 1) {
+    issues.push(`${path}.scan_limit: 缺失或不是正整数`);
+  }
+  const recordLimit = asInteger(rec.record_limit);
+  if (recordLimit === null || recordLimit < 1) {
+    issues.push(`${path}.record_limit: 缺失或不是正整数`);
+  }
+  const omitted = asInteger(rec.records_omitted_within_scan);
+  if (omitted === null || omitted < 0) {
+    issues.push(`${path}.records_omitted_within_scan: 缺失或不是非负整数`);
+  }
+  const skipped = asInteger(rec.skipped_unreadable);
+  if (skipped === null || skipped < 0) {
+    issues.push(`${path}.skipped_unreadable: 缺失或不是非负整数`);
+  }
+  let records: GoalHistoryRecord[] | null = null;
+  if (!Array.isArray(rec.records)) {
+    issues.push(`${path}.records: 期望记录数组`);
+  } else {
+    const out: GoalHistoryRecord[] = [];
+    let allRead = true;
+    rec.records.forEach((row: unknown, index: number) => {
+      const parsed = parseGoalHistoryRecord(row, `${path}.records[${index}]`, issues);
+      if (parsed === null) allRead = false;
+      else out.push(parsed);
+    });
+    if (allRead) records = out;
+  }
+  if (status === "found" && records !== null && records.length === 0) {
+    issues.push(`${path}.records: found 状态必须至少带一行`);
+  }
+  if (status !== null && status !== "found" && records !== null && records.length > 0) {
+    issues.push(`${path}.records: 非 found 状态不得带记录`);
+  }
+  if (status === "no_anchor" && anchor !== null && anchor.value !== "") {
+    issues.push(`${path}.anchor: no_anchor 必须带空锚点`);
+  }
+  if (status !== null && status !== "no_anchor" && anchor !== null && anchor.value === "") {
+    issues.push(`${path}.anchor: 有查找的状态必须带产物锚点`);
+  }
+  if (records !== null && recordLimit !== null && records.length > recordLimit) {
+    issues.push(`${path}.records: 行数超过包自己声明的上限`);
+  }
+  if (
+    status === null ||
+    anchor === null ||
+    scanLimit === null ||
+    scanLimit < 1 ||
+    recordLimit === null ||
+    recordLimit < 1 ||
+    omitted === null ||
+    omitted < 0 ||
+    skipped === null ||
+    skipped < 0 ||
+    records === null
+  ) {
+    return null;
+  }
+  return {
+    retrieverVersion: "goal-history-v1",
+    status,
+    freshness: "historical",
+    currentWorldApplicability: "unknown",
+    anchor,
+    scanLimit,
+    recordLimit,
+    recordsOmittedWithinScan: omitted,
+    skippedUnreadable: skipped,
+    records,
+  };
+}
+
 export type MemoryDecode =
   | { readonly ok: true; readonly memory: MemoryInfo }
   | { readonly ok: false; readonly issues: readonly string[] };
@@ -2493,12 +2772,13 @@ export type MemoryDecode =
  * byte carries one. An empty ledger is a `not_retrieved` packet with no rows, which the panel
  * renders as "no record yet", never as "the Kin remembers nothing".
  *
- * `places` and `lastSession` are optional: current Gateway bytes always carry them, but a
- * byte written before a member existed omits the key, and that must render as a named gap
- * rather than fail-close commitments and beliefs. Only absence is tolerated; a
- * present-but-malformed packet fails like every other one. `lastSessionActiveRunExcluded`
- * may also be absent in older bytes; absent reads as `false`, because a Gateway that never
- * computed an exclusion could not have made one.
+ * `places`, `goalAnchor`/`goalHistory` and `lastSession` are optional: current Gateway
+ * bytes always carry them, but a byte written before a member existed omits the key, and
+ * that must render as a named gap rather than fail-close commitments and beliefs. The
+ * anchor and history members come as a pair; one without the other is a mismatch. Only
+ * absence is tolerated; a present-but-malformed packet fails like every other one.
+ * `activeRunExcluded` may also be absent in older bytes; absent reads as `false`, because
+ * a Gateway that never computed an exclusion could not have made one.
  */
 export function decodeMemoryPayload(raw: unknown): MemoryDecode {
   const rec = asRecord(raw);
@@ -2528,11 +2808,49 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
         ? null
         : filled(lastSessionPacket)
       : gapField<LastSessionMemory>("not_wired", LAST_SESSION_ABSENT_GAP);
-  const excludedActiveRun = "lastSessionActiveRunExcluded" in rec
-    ? asBoolean(rec.lastSessionActiveRunExcluded)
+  const hasAnchor = "goalAnchor" in rec;
+  const hasHistory = "goalHistory" in rec;
+  if (hasAnchor !== hasHistory) {
+    issues.push("$: goalAnchor 与 goalHistory 必须同时存在");
+  }
+  const anchorPacket = hasAnchor
+    ? parseSavedGoalAnchor(rec.goalAnchor, "$.goalAnchor", issues)
+    : null;
+  const historyPacket = hasHistory
+    ? parseGoalHistoryPacket(rec.goalHistory, "$.goalHistory", issues)
+    : null;
+  if (anchorPacket !== null && historyPacket !== null) {
+    if (anchorPacket.state === "configured") {
+      if (historyPacket.status === "no_anchor") {
+        issues.push("$.goalHistory: 已配置目标时不能读成 no_anchor");
+      }
+      if (historyPacket.anchor.value !== anchorPacket.productId) {
+        issues.push("$.goalHistory.anchor: 与保存的产物不一致");
+      }
+    } else {
+      if (historyPacket.status !== "no_anchor") {
+        issues.push("$.goalHistory: 没有可用锚点时必须读成 no_anchor");
+      }
+      if (historyPacket.anchor.value !== "") {
+        issues.push("$.goalHistory.anchor: 没有可用锚点时必须为空");
+      }
+    }
+  }
+  const goalAnchorField: Field<SavedGoalAnchor> | null = hasAnchor
+    ? anchorPacket === null
+      ? null
+      : filled(anchorPacket)
+    : gapField<SavedGoalAnchor>("not_wired", GOAL_HISTORY_ABSENT_GAP);
+  const goalHistoryField: Field<GoalHistoryMemory> | null = hasHistory
+    ? historyPacket === null
+      ? null
+      : filled(historyPacket)
+    : gapField<GoalHistoryMemory>("not_wired", GOAL_HISTORY_ABSENT_GAP);
+  const excludedActiveRun = "activeRunExcluded" in rec
+    ? asBoolean(rec.activeRunExcluded)
     : false;
   if (excludedActiveRun === null) {
-    issues.push("$.lastSessionActiveRunExcluded: 缺失或非布尔");
+    issues.push("$.activeRunExcluded: 缺失或非布尔");
   }
   if (
     issues.length > 0 ||
@@ -2542,6 +2860,8 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
     beliefs === null ||
     placesField === null ||
     lastSessionField === null ||
+    goalAnchorField === null ||
+    goalHistoryField === null ||
     excludedActiveRun === null
   ) {
     return { ok: false, issues };
@@ -2552,8 +2872,10 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
       commitments,
       beliefs,
       places: placesField,
+      goalAnchor: goalAnchorField,
+      goalHistory: goalHistoryField,
       lastSession: lastSessionField,
-      lastSessionActiveRunExcluded: excludedActiveRun,
+      activeRunExcluded: excludedActiveRun,
       observedAt,
       staleAfterMs,
     },

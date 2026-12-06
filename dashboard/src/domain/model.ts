@@ -815,15 +815,83 @@ export interface LastSessionMemory {
   readonly record: LastSessionRecord | null;
 }
 
+export type GoalAnchorState = "configured" | "not_configured" | "unreadable";
+
+/**
+ * Which product the goal-history member was searched for, and why there is none.
+ * The recall itself can only answer `no_anchor`; this member separates a goal
+ * that was never saved from one whose saved document could not be read.
+ * `productId` is empty exactly when the state is not `configured`.
+ */
+export interface SavedGoalAnchor {
+  readonly kind: "saved_goal";
+  readonly state: GoalAnchorState;
+  readonly productId: string;
+}
+
+export type GoalHistoryStatus =
+  | "found"
+  | "not_retrieved"
+  | "no_anchor"
+  | "ledger_missing"
+  | "ledger_unavailable";
+
+export type GoalAssociation = "product" | "goal_product" | "legacy_goal_label";
+
+/**
+ * One step the ledger associated with the saved goal's product. `association`
+ * says which recorded fact made the link: the step made the product, the step
+ * recorded this product as its goal, or an old goal label named it. The label
+ * is the weakest of the three and never applies to a modded namespace.
+ */
+export interface GoalHistoryRecord {
+  readonly eventId: string | null;
+  readonly eventPosition: number;
+  readonly runId: string | null;
+  readonly observedAtUtc: string;
+  readonly source: "CORE";
+  readonly trustClass: "CORE";
+  readonly skill: string;
+  readonly result: string;
+  /** The reader may clip a long reason with an ellipsis; the row keeps the full text. */
+  readonly reason: string;
+  /** The product the step wrote itself; empty for a row older than the anchor. */
+  readonly productId: string;
+  readonly association: GoalAssociation;
+}
+
+/**
+ * The `goal-history-v1` packet: recent steps anchored on the saved goal's
+ * product, newest first. It keeps the reader's own status, scan and record
+ * bounds, and omission counts. `currentWorldApplicability` is always `unknown`:
+ * the reader matches on the product, not on a world profile.
+ */
+export interface GoalHistoryMemory {
+  readonly retrieverVersion: "goal-history-v1";
+  readonly status: GoalHistoryStatus;
+  readonly freshness: "historical";
+  readonly currentWorldApplicability: "unknown";
+  readonly anchor: { readonly kind: "goal_scope"; readonly value: string };
+  readonly scanLimit: number;
+  readonly recordLimit: number;
+  readonly recordsOmittedWithinScan: number;
+  readonly skippedUnreadable: number;
+  readonly records: readonly GoalHistoryRecord[];
+}
+
 export interface MemoryInfo {
   readonly commitments: CommitmentMemory;
   readonly beliefs: BeliefMemory;
   /** Absent only when an older Gateway projection did not carry the member. */
   readonly places: Field<PlaceMemory>;
   /** Absent only when an older Gateway projection did not carry the member. */
+  readonly goalAnchor: Field<SavedGoalAnchor>;
+  /** Absent only when an older Gateway projection did not carry the member. */
+  readonly goalHistory: Field<GoalHistoryMemory>;
+  /** Absent only when an older Gateway projection did not carry the member. */
   readonly lastSession: Field<LastSessionMemory>;
   /** True when the read subtracted the run an observed-live client belongs to. */
-  readonly lastSessionActiveRunExcluded: boolean;
+  readonly activeRunExcluded: boolean;
   readonly observedAt: string;
   readonly staleAfterMs: number;
 }

@@ -142,6 +142,48 @@ function lastSession(over: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+function goalHistoryRecord(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    event_id: "event-step-1",
+    event_position: 11,
+    run_id: "run-a",
+    observed_at_utc: "2026-12-06T00:00:00+00:00",
+    source: "CORE",
+    trust_class: "CORE",
+    skill: "craft_take_result",
+    result: "CONFIRMED",
+    reason: "",
+    product_id: "minecraft:wooden_pickaxe",
+    association: "product",
+    ...over,
+  };
+}
+
+function goalHistory(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    retriever_version: "goal-history-v1",
+    status: "found",
+    freshness: "historical",
+    current_world_applicability: "unknown",
+    anchor: { kind: "goal_scope", value: "minecraft:wooden_pickaxe" },
+    scan_limit: 64,
+    record_limit: 8,
+    records_omitted_within_scan: 0,
+    skipped_unreadable: 0,
+    records: [goalHistoryRecord({})],
+    ...over,
+  };
+}
+
+function goalAnchor(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    kind: "saved_goal",
+    state: "configured",
+    productId: "minecraft:wooden_pickaxe",
+    ...over,
+  };
+}
+
 function doc(over: Record<string, unknown>): Record<string, unknown> {
   return {
     schemaVersion: MEMORY_SCHEMA_VERSION,
@@ -150,8 +192,10 @@ function doc(over: Record<string, unknown>): Record<string, unknown> {
     commitments: commitments({}),
     beliefs: beliefs({}),
     places: places({}),
+    goalAnchor: goalAnchor({}),
+    goalHistory: goalHistory({}),
     lastSession: lastSession({}),
-    lastSessionActiveRunExcluded: false,
+    activeRunExcluded: false,
     ...over,
   };
 }
@@ -371,7 +415,7 @@ describe("decodeMemoryPayload：整份解码", () => {
   });
 
   it("上次会话带出最后阶段、输入释放与档案比较，并标明是否排除了活动运行", () => {
-    const decoded = decodeMemoryPayload(doc({ lastSessionActiveRunExcluded: true }));
+    const decoded = decodeMemoryPayload(doc({ activeRunExcluded: true }));
 
     expect(decoded.ok).toBe(true);
     if (!decoded.ok) return;
@@ -390,13 +434,13 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(record.inputRelease).toBe("released_recorded");
     expect(record.serverProfileId).toBe("dashboard-server-0123456789abcdef");
     expect(record.runId).toBe("run-a");
-    expect(decoded.memory.lastSessionActiveRunExcluded).toBe(true);
+    expect(decoded.memory.activeRunExcluded).toBe(true);
   });
 
   it("旧版 Gateway 没有上次会话成员时给具名缺口，不把缺席读成没有会话", () => {
     const older = doc({});
     delete older.lastSession;
-    delete older.lastSessionActiveRunExcluded;
+    delete older.activeRunExcluded;
 
     const decoded = decodeMemoryPayload(older);
 
@@ -408,7 +452,7 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(packet.gap.status).toBe("not_wired");
     expect(packet.gap.reason).toContain("未携带上次会话");
     // 旧字节没有排除标记；不能把它读成“排除了活动运行”。
-    expect(decoded.memory.lastSessionActiveRunExcluded).toBe(false);
+    expect(decoded.memory.activeRunExcluded).toBe(false);
   });
 
   it("上次会话的未知状态、未知阶段、未知释放词或不带时区的时刻整份拒解", () => {
@@ -443,7 +487,128 @@ describe("decodeMemoryPayload：整份解码", () => {
   });
 
   it("排除标记只接受布尔值", () => {
-    expect(decodeMemoryPayload(doc({ lastSessionActiveRunExcluded: "yes" })).ok).toBe(false);
+    expect(decodeMemoryPayload(doc({ activeRunExcluded: "yes" })).ok).toBe(false);
+  });
+
+  it("目标历史按保存的产物锚定，带出关联事实与读取计数", () => {
+    const decoded = decodeMemoryPayload(doc({}));
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const anchor = decoded.memory.goalAnchor;
+    if (!("value" in anchor)) throw new Error("目标锚点应可读");
+    expect(anchor.value).toEqual({
+      kind: "saved_goal",
+      state: "configured",
+      productId: "minecraft:wooden_pickaxe",
+    });
+    const packet = decoded.memory.goalHistory;
+    if (!("value" in packet)) throw new Error("目标历史应可读");
+    expect(packet.value.retrieverVersion).toBe("goal-history-v1");
+    expect(packet.value.status).toBe("found");
+    expect(packet.value.freshness).toBe("historical");
+    expect(packet.value.currentWorldApplicability).toBe("unknown");
+    expect(packet.value.anchor).toEqual({
+      kind: "goal_scope",
+      value: "minecraft:wooden_pickaxe",
+    });
+    expect(packet.value.scanLimit).toBe(64);
+    expect(packet.value.recordLimit).toBe(8);
+    const row = packet.value.records[0];
+    if (row === undefined) throw new Error("found 包应含一行");
+    expect(row.association).toBe("product");
+    expect(row.skill).toBe("craft_take_result");
+    expect(row.result).toBe("CONFIRMED");
+    expect(row.trustClass).toBe("CORE");
+    expect(row.observedAtUtc).toBe("2026-12-06T00:00:00+00:00");
+  });
+
+  it("旧版 Gateway 没有目标历史时两个成员都给具名缺口，不把缺席读成没试过", () => {
+    const older = doc({});
+    delete older.goalAnchor;
+    delete older.goalHistory;
+
+    const decoded = decodeMemoryPayload(older);
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    for (const field of [decoded.memory.goalAnchor, decoded.memory.goalHistory]) {
+      expect("gap" in field).toBe(true);
+      if (!("gap" in field)) continue;
+      expect(field.gap.status).toBe("not_wired");
+      expect(field.gap.reason).toContain("目标历史");
+    }
+    expect(decoded.memory.activeRunExcluded).toBe(false);
+  });
+
+  it("目标锚点与目标历史必须同时存在，缺一个就是契约不符", () => {
+    const onlyAnchor = doc({});
+    delete onlyAnchor.goalHistory;
+    expect(decodeMemoryPayload(onlyAnchor).ok).toBe(false);
+
+    const onlyHistory = doc({});
+    delete onlyHistory.goalAnchor;
+    expect(decodeMemoryPayload(onlyHistory).ok).toBe(false);
+  });
+
+  it("没有保存目标或目标设置读不出来时，锚点为空且历史是 no_anchor", () => {
+    for (const state of ["not_configured", "unreadable"]) {
+      const decoded = decodeMemoryPayload(
+        doc({
+          goalAnchor: goalAnchor({ state, productId: "" }),
+          goalHistory: goalHistory({
+            status: "no_anchor",
+            anchor: { kind: "goal_scope", value: "" },
+            records: [],
+          }),
+        }),
+      );
+      expect(decoded.ok).toBe(true);
+    }
+    // 有产物锚点却读成 no_anchor，或没配置却带了产物，都是契约不符。
+    expect(
+      decodeMemoryPayload(
+        doc({
+          goalHistory: goalHistory({
+            status: "no_anchor",
+            anchor: { kind: "goal_scope", value: "" },
+            records: [],
+          }),
+        }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      decodeMemoryPayload(doc({ goalAnchor: goalAnchor({ state: "not_configured" }) })).ok,
+    ).toBe(false);
+  });
+
+  it("目标历史的锚点必须与保存的产物一致", () => {
+    expect(
+      decodeMemoryPayload(
+        doc({ goalHistory: goalHistory({ anchor: { kind: "goal_scope", value: "minecraft:stick" } }) }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("目标历史的未知状态、未知关联、未知来源或不带时区的时刻整份拒解", () => {
+    const cases: Array<Record<string, unknown>> = [
+      goalHistory({ status: "done" }),
+      goalHistory({ records: [goalHistoryRecord({ association: "guess" })] }),
+      goalHistory({ records: [goalHistoryRecord({ source: "BRIDGE" })] }),
+      goalHistory({ records: [goalHistoryRecord({ trust_class: "MODEL_SUGGESTED" })] }),
+      goalHistory({ records: [goalHistoryRecord({ observed_at_utc: "2026-12-06T00:00:00" })] }),
+      goalHistory({ current_world_applicability: "same_profile" }),
+    ];
+    for (const packet of cases) {
+      expect(decodeMemoryPayload(doc({ goalHistory: packet })).ok).toBe(false);
+    }
+  });
+
+  it("found 必须带记录，非 found 不得带记录", () => {
+    expect(decodeMemoryPayload(doc({ goalHistory: goalHistory({ records: [] }) })).ok).toBe(false);
+    expect(
+      decodeMemoryPayload(doc({ goalHistory: goalHistory({ status: "not_retrieved" }) })).ok,
+    ).toBe(false);
   });
 
   it("导线上的 csrfToken 不进模型，也不进 DOM 可达的字段", () => {
