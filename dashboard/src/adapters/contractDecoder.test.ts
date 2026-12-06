@@ -394,6 +394,37 @@ describe("skillSteps 组：缺组的旧字节、带组的新字节与成员判�
     const malformed = { ...FAILED_STEP, decisionReason: { value: null } };
     expect(decodeSnapshotPayload(withSkillSteps(realWire(), malformed), "gateway").ok).toBe(false);
   });
+
+  it("向后兼容：FAILED_STEP 早于 survivalPhase 成员 ⇒ 合成具名缺口，不补造稳定", () => {
+    const decoded = decodeSnapshotPayload(withSkillSteps(realWire(), FAILED_STEP), "gateway");
+    if (!decoded.ok) throw new Error("应解码成功");
+    const group = mustKnow(decoded.snapshot.skillSteps, "skillSteps");
+    expect(fieldValue(group.survivalPhase)).toBeNull();
+    expect(fieldGap(group.survivalPhase)?.status).toBe("not_wired");
+    expect(fieldGap(group.survivalPhase)?.reason).toContain("未携带决策时处境");
+  });
+
+  it("survivalPhase 有值：决策时身体处境原样解码，和实际结果互不替代", () => {
+    const withValue = { ...FAILED_STEP, survivalPhase: wireFilled("hungry") };
+    const decoded = decodeSnapshotPayload(withSkillSteps(realWire(), withValue), "gateway");
+    if (!decoded.ok) throw new Error("应解码成功");
+    const group = mustKnow(decoded.snapshot.skillSteps, "skillSteps");
+    expect(fieldValue(group.survivalPhase)).toBe("hungry");
+    expect(fieldValue(group.result)).toBe("FAILED");
+  });
+
+  it("survivalPhase 具名缺口照收；成员存在却畸形 ⇒ 整读拒绝", () => {
+    const asGap = {
+      ...FAILED_STEP,
+      survivalPhase: wireGapField("unavailable", "这是一次 --skill-plan 脚本运行：步骤由操作员写下，没有决策时的身体读数。"),
+    };
+    const gapDecoded = decodeSnapshotPayload(withSkillSteps(realWire(), asGap), "gateway");
+    if (!gapDecoded.ok) throw new Error("应解码成功");
+    expect(fieldGap(mustKnow(gapDecoded.snapshot.skillSteps, "skillSteps").survivalPhase)?.status).toBe("unavailable");
+
+    const malformed = { ...FAILED_STEP, survivalPhase: { value: 3 } };
+    expect(decodeSnapshotPayload(withSkillSteps(realWire(), malformed), "gateway").ok).toBe(false);
+  });
 });
 
 describe("alerts 信封（§5.3 ALERT_SOURCE_AMBIGUITY）", () => {

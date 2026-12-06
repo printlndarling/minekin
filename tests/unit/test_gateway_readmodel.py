@@ -946,6 +946,7 @@ def skill_step(
     goal: str = SKILL_GOAL,
     action_id: str | None = None,
     decision_reason: str = "",
+    survival_phase: str = "",
 ) -> dict[str, object]:
     return {
         "step_index": index,
@@ -953,6 +954,7 @@ def skill_step(
         "result": result,
         "reason": reason,
         "decision_reason": decision_reason,
+        "survival_phase": survival_phase,
         "action_id": action_id if action_id is not None else f"act-{index}",
         "attribution": attribution,
         "decision_source": decision_source,
@@ -1034,6 +1036,71 @@ def test_a_model_step_projects_the_reason_it_gave_for_choosing_the_step(tmp_path
     assert reported(group, "decisionReason") == MODEL_REASON
     events = build_timeline(tmp_path, limit=2)
     assert "原木已经够了" not in str(events[0]["detail"])
+
+
+def test_a_step_projects_the_body_condition_its_decision_read(tmp_path: Path) -> None:
+    """The phase the mind decided from reaches the panel beside the outcome.
+
+    The outcome is judged on later readings, so without this member the row could say
+    what happened and why it was chosen, but not what the body was going through when
+    the choice was made.
+    """
+
+    joined_run(tmp_path)
+    record(
+        tmp_path,
+        SKILL_STEP_RECORDED,
+        skill_step(
+            1,
+            "consume_item",
+            "CONFIRMED",
+            "",
+            "",
+            "DECISION_FROM_MODEL",
+            survival_phase="hungry",
+        ),
+    )
+
+    group = signal(snapshot_of(tmp_path), "skillSteps")
+    assert reported(group, "survivalPhase") == "hungry"
+
+
+def test_a_scripted_step_has_no_decision_time_body_reading(tmp_path: Path) -> None:
+    """An operator plan has no mind decision, so it has no decision-time phase.
+
+    The row writes an empty member on purpose. Reading that as an unknown record would
+    suggest a lost reading, when the step was written by the operator and never chosen
+    from a body reading at all.
+    """
+
+    joined_run(tmp_path)
+    record(
+        tmp_path,
+        SKILL_STEP_RECORDED,
+        skill_step(1, "break_seen_block", "CONFIRMED", "", "", "OPERATOR_PLAN"),
+    )
+
+    group = signal(snapshot_of(tmp_path), "skillSteps")
+    gap = named_gap(group, "survivalPhase")
+    assert "操作员" in gap
+    assert "没有决策时" in gap
+    entry = as_object(member(group, "survivalPhase")["gap"], "survivalPhase is a gap")
+    assert entry["status"] == "unavailable"
+
+
+def test_a_legacy_step_row_does_not_invent_a_body_condition(tmp_path: Path) -> None:
+    """A row written before this member names a gap, never a made-up stable body."""
+
+    joined_run(tmp_path)
+    legacy = skill_step(1, "craft", "CONFIRMED", "", "", "DECISION_FROM_MODEL")
+    del legacy["survival_phase"]
+    record(tmp_path, SKILL_STEP_RECORDED, legacy)
+
+    group = signal(snapshot_of(tmp_path), "skillSteps")
+    gap = named_gap(group, "survivalPhase")
+    assert "没有记下" in gap
+    entry = as_object(member(group, "survivalPhase")["gap"], "survivalPhase is a gap")
+    assert entry["status"] == "unknown"
 
 
 def test_a_local_step_says_there_is_no_model_reason_to_report(tmp_path: Path) -> None:

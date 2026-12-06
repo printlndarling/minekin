@@ -468,9 +468,10 @@ function parseEvidence(raw: unknown, issues: string[]): EvidenceRef | null {
  * through verbatim, and a token Core adds later must render rather than fail-close
  * the whole snapshot.
  *
- * `behaviorParameters`, `personaContext`, `sessionHistory` and `decisionReason` are
- * decoded optionally. Current projection bytes always emit them, but each landed after
- * the first projection byte, so a snapshot from an earlier byte omits the key — that
+ * `behaviorParameters`, `personaContext`, `sessionHistory`, `decisionReason` and
+ * `survivalPhase` are decoded optionally. Current projection bytes always emit them,
+ * but each landed after the first projection byte, so a snapshot from an earlier byte
+ * omits the key — that
  * must render as a named gap, not fail-close the whole group. Only absence is
  * tolerated; a present-but-malformed member fails like every other one.
  */
@@ -478,6 +479,8 @@ const BEHAVIOR_PARAMETERS_ABSENT_GAP =
   "本快照字节未携带行为参数成员（投影早于该字段）：行为参数只在已封 bundle 的 run document 里解析。";
 const DECISION_REASON_ABSENT_GAP =
   "本快照字节未携带决策理由成员（投影早于该字段），不补造模型没有写下的理由。";
+const SURVIVAL_PHASE_ABSENT_GAP =
+  "本快照字节未携带决策时处境成员（投影早于该字段），不补造当时身体稳定或危险。";
 
 function parseSkillSteps(raw: unknown, issues: string[]): SkillStepInfo | null {
   const rec = asRecord(raw);
@@ -503,6 +506,9 @@ function parseSkillSteps(raw: unknown, issues: string[]): SkillStepInfo | null {
   const decisionReason = "decisionReason" in rec
     ? decodeField(rec.decisionReason, "skillSteps.decisionReason", issues, parseString)
     : gapField<string>("not_wired", DECISION_REASON_ABSENT_GAP);
+  const survivalPhase = "survivalPhase" in rec
+    ? decodeField(rec.survivalPhase, "skillSteps.survivalPhase", issues, parseString)
+    : gapField<string>("not_wired", SURVIVAL_PHASE_ABSENT_GAP);
   const modelRefusal = decodeField(rec.modelRefusal, "skillSteps.modelRefusal", issues, parseString);
   const stepCount = decodeField(rec.stepCount, "skillSteps.stepCount", issues, asInteger);
   const modelCost = decodeField(rec.modelCost, "skillSteps.modelCost", issues, parseString);
@@ -526,6 +532,7 @@ function parseSkillSteps(raw: unknown, issues: string[]): SkillStepInfo | null {
     attribution === null ||
     decisionSource === null ||
     decisionReason === null ||
+    survivalPhase === null ||
     modelRefusal === null ||
     stepCount === null ||
     modelCost === null ||
@@ -543,6 +550,7 @@ function parseSkillSteps(raw: unknown, issues: string[]): SkillStepInfo | null {
     attribution,
     decisionSource,
     decisionReason,
+    survivalPhase,
     modelRefusal,
     stepCount,
     modelCost,

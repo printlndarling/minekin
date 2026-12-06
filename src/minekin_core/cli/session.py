@@ -1251,7 +1251,8 @@ def autonomous_step_payload(
     answer gave one, otherwise the short sentence this side built while resolving the call.
     `Decision.reason` redacted and bounded the model's part before the intent held it. They
     are separate members because a confirmed step has no failure to report and still has a
-    reason for existing.
+    reason for existing. `survival_phase` belongs to the same decision reading: the body's
+    most urgent condition when the choice was made, before later readings judged the result.
 
     The value is written even when empty, so a row of this shape never leaves a reader
     guessing whether the member is absent because the writer is older or because the
@@ -1263,6 +1264,7 @@ def autonomous_step_payload(
         "result": step.outcome.result.value,
         "reason": step.outcome.reason,
         "decision_reason": step.intent.reason,
+        "survival_phase": step.intent.survival_phase,
         "action_id": step.outcome.action_id,
         "attribution": "" if step.attribution is None else step.attribution.value,
         "decision_source": step.intent.source,
@@ -2536,6 +2538,9 @@ async def start_and_supervise(
                     "result": step.outcome.result.value,
                     "reason": step.outcome.reason,
                     "decision_reason": "",
+                    # An operator plan has no mind decision, so there is no decision-time
+                    # body reading to record; the empty member says exactly that.
+                    "survival_phase": "",
                     "action_id": step.outcome.action_id,
                     "attribution": "",
                     "decision_source": "OPERATOR_PLAN",

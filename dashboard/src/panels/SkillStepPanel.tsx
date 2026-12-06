@@ -34,6 +34,21 @@ const SOURCE_LABELS: Record<string, string> = {
   OPERATOR_PLAN: "操作员计划",
 };
 
+/**
+ * The survival phase Core recorded for the reading the step was chosen from. A token
+ * added after this build still renders as itself; only the known ones gain a gloss.
+ */
+const SURVIVAL_LABELS: Record<string, string> = {
+  dead: "已死亡",
+  in_danger: "受威胁",
+  starving: "饥饿严重",
+  badly_hurt: "重伤",
+  hungry: "饥饿",
+  hurt: "受伤",
+  recovering: "重生恢复中",
+  stable: "稳定",
+};
+
 const REASON_LABELS: Record<string, string> = {
   DECISION_PRECONDITION_CHANGED: "观察已变化，本步撤回并重新规划",
   COLLECT_AIM_NOT_CONFIRMED: "尚未确认行走朝向，未开始前进",
@@ -120,8 +135,10 @@ export interface SkillStepPanelProps {
  * readings), so this is the newest concluded step, never the in-flight one, and a Kin
  * that never drove skills keeps the whole group as a named gap rather than a zeroed-out
  * one. `decisionReason` is the mind's own sentence for choosing the step, so it is a
- * separate row from `reason`, which is the outcome's failure token. Cost and model config
- * are named `not_wired` gaps — Core records them only in the
+ * separate row from `reason`, which is the outcome's failure token, and from
+ * `survivalPhase`, which is the body condition on the reading the decision was made
+ * from rather than the current body. Cost and model config are named `not_wired` gaps
+ * — Core records them only in the
  * run document, which this read surface does not parse. `behaviorParameters` is the
  * exception: a sealed run's craft step shows its redacted `target_item`/`quantity` here;
  * persona and history summaries likewise require that verified document and describe inputs,
@@ -154,6 +171,14 @@ export function SkillStepPanel({ snapshot }: SkillStepPanelProps) {
             gloss={(v) => SOURCE_LABELS[v] ?? v}
           />
           <MemberRow label="决策理由" field={group.value.decisionReason} />
+          <MemberRow
+            label="决策时处境"
+            field={group.value.survivalPhase}
+            gloss={(v) => SURVIVAL_LABELS[v] ?? v}
+          />
+          <p className={styles.panelNote} data-testid="skill-step-survival-note">
+            决策时处境是这一步被选中时读到的身体状态，不是动作结束后的状态，也不代表当前身体；当前身体读数在总览页。
+          </p>
           {readingGuidance ? <p className={styles.panelNote} data-testid="skill-step-reading-guidance">
             读数解释：{readingGuidance}
           </p> : null}
