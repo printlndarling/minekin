@@ -97,6 +97,24 @@ describe("技能步面板：known 组逐成员、缺组具名、绝不折叠成 
     expect(screen.getByTestId("skill-step-决策理由")).toHaveTextContent("未携带决策理由");
   });
 
+  it("决策时处境单独成行：带中文注释，并说明不是动作结束后的身体", () => {
+    const snapshot = snapshotFrom(buildMockBundle("healthy_run_07", NOW).snapshot, "mock");
+    render(<SkillStepPanel snapshot={snapshot} />);
+    const row = screen.getByTestId("skill-step-决策时处境");
+    expect(row).toHaveTextContent("稳定 · stable");
+    expect(screen.getByTestId("skill-step-survival-note")).toHaveTextContent("不是动作结束后的状态");
+    expect(screen.getByTestId("skill-step-survival-note")).toHaveTextContent("当前身体读数在总览页");
+  });
+
+  it("旧快照字节没有决策时处境成员：具名缺口，不补造当时身体稳定", () => {
+    const wire = buildMockBundle("healthy_run_07", NOW).snapshot;
+    const group = wire.skillSteps as Record<string, unknown>;
+    const value = group.value as Record<string, unknown>;
+    delete value.survivalPhase;
+    render(<SkillStepPanel snapshot={snapshotFrom(wire, "gateway")} />);
+    expect(screen.getByTestId("skill-step-决策时处境")).toHaveTextContent("未携带决策时处境");
+  });
+
   it("展示记录过的经历计数和省略边界，不把未知改成成功", () => {
     const wire = buildMockBundle("healthy_run_07", NOW).snapshot;
     const group = wire.skillSteps as Record<string, unknown>;

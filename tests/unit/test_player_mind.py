@@ -2772,6 +2772,29 @@ def test_a_visible_hostile_alone_reads_as_danger_in_the_summary_and_the_safety_t
     assert needs_from(GOAL, reading(entities=(slime(at=9.0),)))["safety"] == 1
 
 
+def test_an_intent_carries_the_body_condition_its_reading_showed() -> None:
+    """The phase the model summary prints is also the phase the intent keeps.
+
+    A step's result is judged on later readings, so a ledger row that only named the
+    outcome could not say what the body looked like when the choice was made. The
+    intent carries that phase from the same reading the summary was built from, and
+    the run document prints it beside the rest of the decision.
+    """
+
+    mind, _ = mind_with()
+    hungry = reading(aim=block_aim(), self_state=state(food=6))
+
+    intent = mind.next_intent(hungry)
+
+    assert intent.skill == "break_seen_block"
+    assert intent.survival_phase == "hungry"
+    assert intent.as_document()["survival_phase"] == "hungry"
+    # The summary and the intent read the same phase: no second definition drifts in.
+    assert observation_summary(GOAL, hungry, recent_damage=False, just_respawned=False)[
+        "survival"
+    ] == {"phase": "hungry", "because": ["food_at_or_below_6"]}
+
+
 def test_the_model_is_told_a_respawn_just_happened_and_when_the_ground_is_left() -> None:
     """A respawn was local state: the model saw full health and no danger on the next
     reading and had no way to know the ground under it was where the last death

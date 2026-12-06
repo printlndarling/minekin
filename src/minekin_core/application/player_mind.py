@@ -1253,6 +1253,11 @@ class MindIntent:
     source: str = ""
     intent_generation: int = 0
     observation_ref: str = ""
+    #: The body's most urgent condition on the reading this intent was built from
+    #: (`domain.survival.survival_phase`), or "" when the intent was built without a
+    #: reading. The ledger row carries it so a concluded step says what the decision
+    #: saw, not what the body looked like after later readings judged the outcome.
+    survival_phase: str = ""
     model_refusal: str = ""
     arguments: Mapping[str, object] = field(default_factory=dict[str, object])
     #: Input provenance for a model-selected step, not proof of a trait causing it.
@@ -1295,6 +1300,7 @@ class MindIntent:
             "source": self.source,
             "intent_generation": self.intent_generation,
             "observation_ref": self.observation_ref,
+            "survival_phase": self.survival_phase,
             "model_refusal": self.model_refusal,
             "arguments": dict(self.arguments),
             "persona_context_ref": self.persona_context_ref,
@@ -1467,13 +1473,23 @@ class PlayerMind:
         """
 
         needs = needs_from(self.goal, reading)
-        phase = survival_phase(
+        needs["safety"] = max(needs["safety"], SAFETY_NEED_BY_PHASE[self._survival_phase(reading)])
+        return needs
+
+    def _survival_phase(self, reading: WorldObservationValue) -> str:
+        """The phase the model summary and the intent both carry, read once.
+
+        The two facts a single reading cannot hold — a health drop between readings and
+        a respawn the ground has not cleared — live on the mind, so the phase is a method
+        here rather than a free function at each call site. One definition keeps the
+        ordering number, the summary and the recorded decision on the same reading.
+        """
+
+        return survival_phase(
             reading,
             recent_damage=self.recent_damage,
             just_respawned=self.just_respawned,
         )
-        needs["safety"] = max(needs["safety"], SAFETY_NEED_BY_PHASE[phase])
-        return needs
 
     def _imminent_protection(
         self, feasible: tuple[str, ...], reading: WorldObservationValue
@@ -1784,6 +1800,7 @@ class PlayerMind:
                 plan=SkillPlan(()),
                 reason=NO_FEASIBLE_SKILL,
                 observation_ref=observation_ref(reading),
+                survival_phase=self._survival_phase(reading),
             )
             self.last_intent = intent
             return intent
@@ -1793,6 +1810,7 @@ class PlayerMind:
                 plan=SkillPlan(()),
                 reason=NO_FEASIBLE_SKILL,
                 observation_ref=observation_ref(reading),
+                survival_phase=self._survival_phase(reading),
             )
             self.last_intent = intent
             return intent
@@ -2060,6 +2078,7 @@ class PlayerMind:
             source=source,
             intent_generation=self.intent_generation,
             observation_ref=request.observation_ref,
+            survival_phase=self._survival_phase(reading),
             model_refusal=refusal,
             arguments=honoured,
             commitment=commitment,
@@ -2875,6 +2894,7 @@ class PlayerMind:
             plan=SkillPlan(()),
             reason=reason,
             observation_ref="" if reading is None else observation_ref(reading),
+            survival_phase="" if reading is None else self._survival_phase(reading),
             model_refusal=model_refusal,
         )
         self.last_intent = intent

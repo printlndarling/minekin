@@ -108,7 +108,10 @@ export interface EvidenceRef {
  * decision never reached a model — and the Gateway renders those as named gaps rather
  * than as `""` or `0`. `decisionReason` is the one member that is prose rather than a
  * token: the mind's own sentence for choosing the step, kept separate from `reason`,
- * which is the outcome's failure token. `result` and `decisionSource` stay plain strings:
+ * which is the outcome's failure token. `survivalPhase` is the body's condition on the
+ * reading the decision was made from, before later readings judged the outcome; it is
+ * not the current body and not a claim about the world after the step. `result` and
+ * `decisionSource` stay plain strings:
  * they are Core's own enum tokens projected verbatim, and a new token from Core must
  * render rather than fail the whole snapshot decode. `modelCost`/`modelConfig` never
  * carry a value: Core records them only in the run document, which this read surface
@@ -128,6 +131,7 @@ export interface SkillStepInfo {
   readonly attribution: Field<string>;
   readonly decisionSource: Field<string>;
   readonly decisionReason: Field<string>;
+  readonly survivalPhase: Field<string>;
   readonly modelRefusal: Field<string>;
   readonly stepCount: Field<number>;
   readonly modelCost: Field<string>;

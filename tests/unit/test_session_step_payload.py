@@ -26,12 +26,15 @@ MODEL_REASON = "原木已经够了，先在工作台合成木镐。"  # noqa: RU
 GOAL = "先挖木头，再合成木镐"  # noqa: RUF001 -- Chinese prose, not a typo
 
 
-def step(*, source: str, reason: str, outcome_reason: str = "") -> AutonomousStep:
+def step(
+    *, source: str, reason: str, outcome_reason: str = "", survival_phase: str = ""
+) -> AutonomousStep:
     intent = MindIntent(
         kind=MindDecisionKind.INTENT,
         plan=SkillPlan((SkillCall(name="craft", product_id="minecraft:wooden_pickaxe"),)),
         reason=reason,
         source=source,
+        survival_phase=survival_phase,
     )
     return AutonomousStep(
         intent=intent,
@@ -72,3 +75,29 @@ def test_a_local_step_records_an_empty_decision_reason_instead_of_dropping_the_m
 
     assert payload["decision_reason"] == ""
     assert payload["decision_source"] == DECISION_FROM_LOCAL
+
+
+def test_a_step_records_the_body_condition_its_decision_read() -> None:
+    """The survival phase is the condition the intent was built on, not the outcome.
+
+    A later reading decides the result; the phase belongs to the reading the mind chose
+    from. Writing it empty when the intent carried none keeps the member present for
+    every row of this shape, so a reader can tell a missing member from a decision
+    that saw no body reading.
+    """
+
+    payload = autonomous_step_payload(
+        step(source=DECISION_FROM_MODEL, reason=MODEL_REASON, survival_phase="hungry"),
+        goal=GOAL,
+        goal_product_id="minecraft:wooden_pickaxe",
+        model_usage={},
+    )
+
+    assert payload["survival_phase"] == "hungry"
+    empty = autonomous_step_payload(
+        step(source=DECISION_FROM_MODEL, reason=MODEL_REASON),
+        goal=GOAL,
+        goal_product_id="minecraft:wooden_pickaxe",
+        model_usage={},
+    )
+    assert empty["survival_phase"] == ""

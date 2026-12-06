@@ -244,6 +244,12 @@ _SKILL_DECISION_OPERATOR: Final = (
 _SKILL_DECISION_UNRECORDED: Final = (
     "这一行没有记下决策理由（台账行可能早于该成员，或这次决定没有写理由），不补造。"
 )
+_SKILL_SURVIVAL_OPERATOR: Final = (
+    "这是一次 --skill-plan 脚本运行：步骤由操作员写下，没有决策时的身体读数。"
+)
+_SKILL_SURVIVAL_UNRECORDED: Final = (
+    "这一行没有记下决策时的身体处境（台账行可能早于该成员，或这次决定没有写），不补造。"
+)
 _SKILL_MODEL_COST: Final = (
     "调用花费（model_calls / model_spent_micro / model_cap_refusals）只在 run document 的 "
     "mind 段里记录，技能步行不携带；未封的 run 只读面取不到，封证后也要读 bundle 里的 "
@@ -957,6 +963,13 @@ def _skill_steps_group(
         decision_reason_field = missing("unavailable", _SKILL_DECISION_OPERATOR)
     else:
         decision_reason_field = missing("unknown", _SKILL_DECISION_UNRECORDED)
+    survival = named("survival_phase")
+    if survival is not None:
+        survival_field = present(survival)
+    elif payload.get("survival_phase") == "" and decision == "OPERATOR_PLAN":
+        survival_field = missing("unavailable", _SKILL_SURVIVAL_OPERATOR)
+    else:
+        survival_field = missing("unknown", _SKILL_SURVIVAL_UNRECORDED)
     refusal = named("model_refusal")
     if refusal is not None:
         refusal_field = present(refusal)
@@ -1024,6 +1037,7 @@ def _skill_steps_group(
         "attribution": attribution_field,
         "decisionSource": decision_field,
         "decisionReason": decision_reason_field,
+        "survivalPhase": survival_field,
         "modelRefusal": refusal_field,
         "stepCount": count_field,
         # Cost is this row's allowlisted step-time accounting when recorded;
