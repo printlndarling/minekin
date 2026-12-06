@@ -4,6 +4,11 @@ import type {
   BeliefRecord,
   CommitmentMemory,
   CommitmentRecord,
+  Field,
+  GoalAssociation,
+  GoalHistoryMemory,
+  GoalHistoryRecord,
+  GoalHistoryStatus,
   InputRelease,
   LastSessionMemory,
   LastSessionStatus,
@@ -12,28 +17,30 @@ import type {
   PlacePacketStatus,
   PlaceRecord,
   RecordedSessionPhase,
+  SavedGoalAnchor,
 } from "../domain/model";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
 import styles from "./memory.module.css";
 
 const SOURCE_NOTE =
-  "这一页是纯读：三包记忆都来自账本里的行，由 Core 的判定点写入，页面不提交、不控制会话，也不注入游戏输入。";
+  "这一页是纯读：这些记忆都来自账本里的行，由 Core 的判定点写入，页面不提交、不控制会话，也不注入游戏输入。";
 
 /**
  * The 记忆 page. It consumes `gateway/memory_read.py` through the adapter seam and renders the
  * materialized memories exactly as their readers carry them: unfinished commitments with their
  * due hints and citing rows, the Kin's current conclusions about named accounts with the chat
- * line each one was drawn from, and the places earlier steps concluded at with their world
- * scope. No section is a summary, and none is a claim about the present — the page prints each
+ * line each one was drawn from, the places earlier steps concluded at with their world scope,
+ * the steps recently tried for the saved goal, and the last session's final phase and release
+ * facts. No section is a summary, and none is a claim about the present — the page prints each
  * packet's own reading rule or scope and the counts of what its bound left out. An empty ledger
  * reads as "no record yet" rather than as an empty mind, and a failed read keeps the panel
  * mounted with the named reason instead of painting a memory.
  *
  * There is no write control anywhere on this page. Commitments and beliefs are proposed by the
- * model and judged, recorded or refused by Core; places are written by the step that concluded.
- * A panel that offered to edit or delete any of them would be a second writer the ledger's
- * discipline does not have.
+ * model and judged, recorded or refused by Core; places and goal steps are written by the step
+ * that concluded. A panel that offered to edit or delete any of them would be a second writer
+ * the ledger's discipline does not have.
  */
 export function MemoryPanel({
   adapter,
@@ -47,7 +54,7 @@ export function MemoryPanel({
   return (
     <Panel
       title="记忆 · 承诺、信念与地点"
-      note="显示 Kin 在会话之间带着什么：未完成的承诺、对说过话的账号留下的结论、过去在哪些方块位置结束过步骤，以及上一次会话写下的最后阶段。四者都是历史记录，不是当前世界事实，也不是动作许可。"
+      note="显示 Kin 在会话之间带着什么：未完成的承诺、对说过话的账号留下的结论、过去在哪些方块位置结束过步骤、为已保存目标试过哪些步骤，以及上一次会话写下的最后阶段。这些都是历史记录，不是当前世界事实，也不是动作许可。"
       testId="panel-memory"
     >
       {isLoading && memory === null ? (
@@ -70,6 +77,11 @@ export function MemoryPanel({
               : `历史读数（本次读取于 ${memory.observedAt}）：记录时间见各行，不是当前世界事实。`}
           </p>
           <p className={styles.caveat}>{SOURCE_NOTE}</p>
+          {memory.activeRunExcluded ? (
+            <p className={styles.note} data-testid="memory-active-run">
+              当前有能确认正在运行的客户端；这次读数把它的那次运行从目标历史和上次会话里排除了，所以这两处都不会把这次运行当成过去。
+            </p>
+          ) : null}
 
           <section className={styles.section} data-testid="memory-commitments">
             <h3 className={styles.sectionHead}>未完成承诺</h3>
@@ -119,6 +131,14 @@ export function MemoryPanel({
             )}
           </section>
 
+          <section className={styles.section} data-testid="memory-goal-history">
+            <h3 className={styles.sectionHead}>这个目标最近的尝试</h3>
+            <p className={styles.rule} data-testid="memory-goal-history-rule">
+              按已保存目标的产物，在账本里找最近的步骤，回答为这个目标试过什么、停在哪。它是历史读数，不是当前世界或背包，也不是动作许可。原因太长时只带前 240 字，完整文本仍在这一行记录的账本位置上。
+            </p>
+            <GoalHistorySection anchor={memory.goalAnchor} history={memory.goalHistory} />
+          </section>
+
           <section className={styles.section} data-testid="memory-last-session">
             <h3 className={styles.sectionHead}>上次会话</h3>
             <p className={styles.rule} data-testid="memory-last-session-rule">
@@ -129,10 +149,7 @@ export function MemoryPanel({
                 {memory.lastSession.gap.reason}
               </p>
             ) : (
-              <LastSessionSection
-                packet={memory.lastSession.value}
-                activeRunExcluded={memory.lastSessionActiveRunExcluded}
-              />
+              <LastSessionSection packet={memory.lastSession.value} />
             )}
           </section>
         </>
@@ -318,6 +335,163 @@ export function emptyPlaceText(status: PlacePacketStatus): string {
   }
 }
 
+export function goalHistoryStatusLabel(status: GoalHistoryStatus): string {
+  switch (status) {
+    case "found":
+      return "读到了记录";
+    case "not_retrieved":
+      return "账本里还没有这个产物的步骤";
+    case "no_anchor":
+      return "没有查找锚点";
+    case "ledger_missing":
+      return "账本不存在";
+    case "ledger_unavailable":
+      return "账本不可读";
+  }
+}
+
+export function goalHistoryEmptyText(status: GoalHistoryStatus): string {
+  switch (status) {
+    case "found":
+      return "";
+    case "not_retrieved":
+      return "账本里还没有按这个产物记录的步骤。这不等于从来没试过，只等于账本里没有这样的行。";
+    case "no_anchor":
+      return "没有目标产物，所以这次没有查历史。";
+    case "ledger_missing":
+      return "账本文件不存在，读不到目标历史。这不等于没有记录。";
+    case "ledger_unavailable":
+      return "账本打不开，读不到目标历史。这不等于没有记录。";
+  }
+}
+
+export function goalResultLabel(result: string): string {
+  switch (result) {
+    case "CONFIRMED":
+      return "已确认";
+    case "FAILED":
+      return "失败";
+    case "UNKNOWN":
+      return "未确认";
+    case "INTERRUPTED":
+      return "被打断";
+    case "STARTED":
+      return "已开始，尚未完成";
+    default:
+      return "账本里记下的结果词";
+  }
+}
+
+export function goalAssociationText(association: GoalAssociation): string {
+  switch (association) {
+    case "product":
+      return "这一步做的就是目标产物";
+    case "goal_product":
+      return "这一步记录的当前目标是这个产物";
+    case "legacy_goal_label":
+      return "旧记录的目标标签与这个产物同名；这种标签只对 minecraft 或未带命名空间的产品成立";
+  }
+}
+
+function goalAnchorText(anchor: SavedGoalAnchor): string {
+  switch (anchor.state) {
+    case "configured":
+      return `查找锚点：已保存目标的产物 ${anchor.productId}。`;
+    case "not_configured":
+      return "还没有保存目标产物，所以没有可按目标查找的锚点。";
+    case "unreadable":
+      return "已保存的目标设置读不出来，无法确定要按哪个产物查找。";
+  }
+}
+
+/**
+ * The goal-anchored packet, printed with the anchor it was searched for. The anchor
+ * member separates "no goal was saved" from "the saved document could not be read";
+ * the packet alone can only say `no_anchor` for both. The counts are the reader's
+ * own, including rows its window left out and rows that failed their own digest.
+ */
+function GoalHistorySection({
+  anchor,
+  history,
+}: {
+  readonly anchor: Field<SavedGoalAnchor>;
+  readonly history: Field<GoalHistoryMemory>;
+}) {
+  if ("gap" in history) {
+    return (
+      <p className={styles.empty} data-testid="memory-goal-history-gap">
+        {history.gap.reason}
+      </p>
+    );
+  }
+  if ("gap" in anchor) {
+    return (
+      <p className={styles.empty} data-testid="memory-goal-history-gap">
+        {anchor.gap.reason}
+      </p>
+    );
+  }
+  const packet = history.value;
+  const counts = [`带出 ${packet.records.length} 条，包的上限 ${packet.recordLimit} 条`];
+  if (packet.recordsOmittedWithinScan > 0) {
+    counts.push(`窗口内另有 ${packet.recordsOmittedWithinScan} 条未带入`);
+  }
+  if (packet.skippedUnreadable > 0) {
+    counts.push(`跳过 ${packet.skippedUnreadable} 条不可读的行`);
+  }
+  return (
+    <>
+      <p className={styles.rule} data-testid="memory-goal-history-anchor">
+        {goalAnchorText(anchor.value)}
+      </p>
+      <p className={styles.counts} data-testid="memory-goal-history-counts">
+        {goalHistoryStatusLabel(packet.status)}：{counts.join("；")}。
+      </p>
+      {packet.records.length === 0 ? (
+        <p className={styles.empty} data-testid="memory-goal-history-empty">
+          {goalHistoryEmptyText(packet.status)}
+        </p>
+      ) : (
+        <ul className={styles.records}>
+          {packet.records.map((record) => (
+            <GoalHistoryRow
+              key={record.eventId ?? `position-${record.eventPosition}`}
+              record={record}
+            />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function GoalHistoryRow({ record }: { readonly record: GoalHistoryRecord }) {
+  return (
+    <li
+      className={styles.record}
+      data-testid={`memory-goal-step-${record.eventId ?? record.eventPosition}`}
+    >
+      <p className={styles.recordText}>
+        步骤 <code>{record.skill}</code> · 结果 <code>{record.result}</code>（
+        {goalResultLabel(record.result)}）
+      </p>
+      <p className={styles.meta}>
+        {record.reason === "" ? (
+          "这一步没有写下原因。"
+        ) : (
+          <>
+            原因 <code>{record.reason}</code>
+          </>
+        )}
+      </p>
+      <p className={styles.meta}>
+        关联：{goalAssociationText(record.association)} · 记录于 {record.observedAtUtc} · 运行{" "}
+        {record.runId ?? "未记录"} · 账本位置 {record.eventPosition}
+      </p>
+    </li>
+  );
+}
+
 export function lastSessionStatusLabel(status: LastSessionStatus): string {
   switch (status) {
     case "found":
@@ -403,28 +577,16 @@ function lastSessionWorldText(packet: LastSessionMemory): string {
 }
 
 /**
- * The last session's lifecycle record. The active-run line exists because the read
- * subtracts the run an observed-live client belongs to; without it, a reader would
- * wonder why the newest run is missing. The record still prints its own phase and
- * release facts rather than a summary of them.
+ * The last session's lifecycle record. The page-level active-run note covers both
+ * this section and the goal history, so the record itself prints only its own phase
+ * and release facts rather than a summary of them.
  */
-function LastSessionSection({
-  packet,
-  activeRunExcluded,
-}: {
-  readonly packet: LastSessionMemory;
-  readonly activeRunExcluded: boolean;
-}) {
+function LastSessionSection({ packet }: { readonly packet: LastSessionMemory }) {
   return (
     <>
       <p className={styles.counts} data-testid="memory-last-session-counts">
         {lastSessionStatusLabel(packet.status)}。
       </p>
-      {activeRunExcluded ? (
-        <p className={styles.note} data-testid="memory-last-session-active-run">
-          当前有客户端正在运行；这次读数排除了它所属的那次运行，所以下面显示的是再往前的一次记录。
-        </p>
-      ) : null}
       {packet.record === null ? (
         <p className={styles.empty} data-testid="memory-last-session-empty">
           {lastSessionEmptyText(packet.status)}

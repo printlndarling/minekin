@@ -49,6 +49,7 @@ from minekin_core.adapters.sqlite.session_log import (
 from minekin_core.application.ports.clock import FakeClock
 from minekin_core.cli.status import ClientSummary, LedgerSummary, ObservedState, StatusReport
 from minekin_core.domain.events import EventSource, TrustClass
+from minekin_core.domain.operator_config import OperatorConfig, config_path, save_operator_config
 
 _TIMEOUT = 10
 
@@ -88,6 +89,43 @@ def _transition(root: Path, *, run_id: str, session_id: str | None, to: str = "S
             trust_class=TrustClass.CORE,
         )
     )
+
+
+def _goal_step(
+    root: Path,
+    *,
+    run_id: str,
+    product_id: str = "",
+    goal_product_id: str = "",
+    skill: str = "craft_take_result",
+    result: str = "CONFIRMED",
+    reason: str = "",
+) -> None:
+    """One step row the goal-history reader can anchor on, attributed to a stated run."""
+
+    asyncio.run(
+        log_for(root).record_session_event(
+            event_type=SKILL_STEP_RECORDED,
+            kin_id=str(KIN_ID),
+            run_id=run_id,
+            session_id=SESSION_ID,
+            generation=1,
+            payload={
+                "skill": skill,
+                "result": result,
+                "reason": reason,
+                "product_id": product_id,
+                "goal_product_id": goal_product_id,
+                "goal": "",
+            },
+            source=EventSource.CORE,
+            trust_class=TrustClass.CORE,
+        )
+    )
+
+
+def _save_goal(root: Path, product_id: str) -> None:
+    save_operator_config(root, OperatorConfig(goal_product_id=product_id))
 
 
 def _status(*, session_id: str | None, liveness: Liveness, state: ObservedState) -> StatusReport:
@@ -285,7 +323,7 @@ def test_the_last_session_record_is_carried_with_its_release_state(
     assert row["server_profile_id"] == profile_id
     assert packet["current_world_applicability"] == "same_profile"
     assert packet["world_identity"] == "unconfirmed"
-    assert document["lastSessionActiveRunExcluded"] is False
+    assert document["activeRunExcluded"] is False
 
 
 def test_a_live_client_run_is_not_reported_as_the_last_session(
@@ -310,7 +348,7 @@ def test_a_live_client_run_is_not_reported_as_the_last_session(
 
     packet = _packet(document, "lastSession")
     assert packet["record"]["run_id"] == "old-run"
-    assert document["lastSessionActiveRunExcluded"] is True
+    assert document["activeRunExcluded"] is True
 
 
 def test_without_a_proven_live_client_the_newest_recorded_run_is_carried(
@@ -334,7 +372,7 @@ def test_without_a_proven_live_client_the_newest_recorded_run_is_carried(
 
     packet = _packet(document, "lastSession")
     assert packet["record"]["run_id"] == RUN_ID
-    assert document["lastSessionActiveRunExcluded"] is False
+    assert document["activeRunExcluded"] is False
 
 
 def test_a_live_client_with_no_ledger_rows_excludes_nothing(
@@ -359,7 +397,152 @@ def test_a_live_client_with_no_ledger_rows_excludes_nothing(
 
     packet = _packet(document, "lastSession")
     assert packet["record"]["run_id"] == RUN_ID
-    assert document["lastSessionActiveRunExcluded"] is False
+    assert document["activeRunExcluded"] is False
+
+
+def test_the_goal_history_is_carried_for_the_saved_goal_product(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What this goal was recently tried for, anchored by the product the step wrote.
+
+    The anchor is the saved goal's product, not a skill name or a guess from a
+    reason. Each record says which fact linked it to the goal, so an old label
+    is not read with the same weight as a step that made the product.
+    """
+
+    seed_kin(tmp_path)
+    product = "minecraft:wooden_pickaxe"
+    _save_goal(tmp_path, product)
+    _goal_step(
+        tmp_path,
+        run_id="old-run",
+        goal_product_id=product,
+        skill="craft_take_result",
+        result="UNKNOWN",
+        reason="CRAFT_RESULT_NOT_VISIBLE",
+    )
+    _goal_step(
+        tmp_path,
+        run_id="old-run",
+        product_id=product,
+        skill="craft_place_recipe",
+        result="CONFIRMED",
+    )
+    _goal_step(tmp_path, run_id="old-run", product_id="minecraft:stick")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=None, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    assert document["goalAnchor"] == {
+        "kind": "saved_goal",
+        "state": "configured",
+        "productId": product,
+    }
+    packet = _packet(document, "goalHistory")
+    assert packet["retriever_version"] == "goal-history-v1"
+    assert packet["status"] == "found"
+    assert packet["freshness"] == "historical"
+    assert packet["current_world_applicability"] == "unknown"
+    assert packet["anchor"] == {"kind": "goal_scope", "value": product}
+    assert [(row["skill"], row["association"]) for row in _records(packet)] == [
+        ("craft_place_recipe", "product"),
+        ("craft_take_result", "goal_product"),
+    ]
+    newest = _records(packet)[0]
+    assert newest["run_id"] == "old-run"
+    assert newest["source"] == "CORE"
+    assert newest["trust_class"] == "CORE"
+    assert newest["product_id"] == product
+    assert document["activeRunExcluded"] is False
+
+
+def test_without_a_saved_goal_the_history_names_the_missing_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No saved goal is `not_configured`, not a search for an empty product.
+
+    The recall itself also says `no_anchor`; the anchor member is what tells the
+    page whether the operator never saved a goal or the saved document could not
+    be read.
+    """
+
+    seed_kin(tmp_path)
+    _goal_step(tmp_path, run_id="old-run", product_id="minecraft:wooden_pickaxe")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=None, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    assert document["goalAnchor"] == {
+        "kind": "saved_goal",
+        "state": "not_configured",
+        "productId": "",
+    }
+    packet = _packet(document, "goalHistory")
+    assert packet["status"] == "no_anchor"
+    assert packet["anchor"] == {"kind": "goal_scope", "value": ""}
+    assert packet["records"] == []
+
+
+def test_an_unreadable_saved_goal_is_named_and_carries_no_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken saved document must not read as "no goal was ever set".
+
+    The goal page already reports the parse failure; this read has to say the
+    same thing in its own words rather than silently searching for nothing.
+    """
+
+    seed_kin(tmp_path)
+    config_path(tmp_path).write_text("{ not json", encoding="utf-8")
+    _goal_step(tmp_path, run_id="old-run", product_id="minecraft:wooden_pickaxe")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=None, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    assert document["goalAnchor"] == {
+        "kind": "saved_goal",
+        "state": "unreadable",
+        "productId": "",
+    }
+    assert _packet(document, "goalHistory")["status"] == "no_anchor"
+    assert _packet(document, "goalHistory")["records"] == []
+
+
+def test_the_active_run_is_not_counted_as_goal_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live client's run is the present; its steps are progress, not history.
+
+    The Gateway names the run through the same liveness match the last-session
+    read uses, and hands it to the goal recall so the in-flight steps do not
+    appear as past attempts. Without a proven live client nothing is excluded,
+    which the shared `activeRunExcluded` flag reports.
+    """
+
+    seed_kin(tmp_path)
+    product = "minecraft:wooden_pickaxe"
+    _save_goal(tmp_path, product)
+    _goal_step(tmp_path, run_id="old-run", product_id=product, result="FAILED")
+    _goal_step(tmp_path, run_id=RUN_ID, product_id=product, result="CONFIRMED")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=SESSION_ID, liveness=Liveness.ALIVE, state=ObservedState.RUNNING),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    packet = _packet(document, "goalHistory")
+    assert [row["run_id"] for row in _records(packet)] == ["old-run"]
+    assert document["activeRunExcluded"] is True
 
 
 @pytest.fixture
@@ -388,6 +571,9 @@ def test_the_memory_route_serves_the_packets_over_http(base_url: str) -> None:
     assert "beliefs" in document
     assert document["places"]["status"] == "world_unknown"
     assert document["lastSession"]["status"] == "not_retrieved"
+    assert document["goalAnchor"]["state"] == "not_configured"
+    assert document["goalHistory"]["status"] == "no_anchor"
+    assert document["activeRunExcluded"] is False
     assert "csrfToken" not in document
 
 

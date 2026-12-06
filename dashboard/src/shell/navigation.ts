@@ -37,7 +37,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: "过程",
     items: [
       { id: "timeline", label: "时间线", hint: "Core 与 Bridge 的台账行" },
-      { id: "memory", label: "记忆 · 承诺、信念与地点", hint: "Kin 记下的承诺、对人物的结论、过去的地点与上次会话的最后阶段，是历史读数，不是当前事实或许可（纯读）" },
+      { id: "memory", label: "记忆 · 承诺、信念与地点", hint: "Kin 记下的承诺、对人物的结论、过去的地点、为目标试过的步骤与上次会话的最后阶段，是历史读数，不是当前事实或许可（纯读）" },
       { id: "alerts", label: "告警", hint: "有源为空与无告警源是两件事" },
     ],
   },

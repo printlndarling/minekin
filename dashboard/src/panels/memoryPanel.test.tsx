@@ -44,6 +44,13 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     expect(spots).toHaveTextContent("不是 Kin 当前的位置");
     expect(spots).toHaveTextContent("不能说明是同一个存档");
 
+    const goalHistory = screen.getByTestId("memory-goal-history");
+    expect(goalHistory).toHaveTextContent("这个目标最近的尝试");
+    expect(goalHistory).toHaveTextContent("minecraft:wooden_pickaxe");
+    expect(goalHistory).toHaveTextContent("craft_take_result");
+    expect(goalHistory).toHaveTextContent("不是当前世界");
+    expect(goalHistory).toHaveTextContent("不是动作许可");
+
     const lastSession = screen.getByTestId("memory-last-session");
     expect(lastSession).toHaveTextContent("上次会话");
     expect(lastSession).toHaveTextContent("STOPPED");
@@ -112,6 +119,8 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
       expect(await screen.findByTestId("memory-places-gap")).toHaveTextContent("未携带地点");
       // 同样，旧字节没有上次会话成员时，不能说 Kin 没有会话。
       expect(screen.getByTestId("memory-last-session-gap")).toHaveTextContent("未携带上次会话");
+      // 旧字节没有目标历史成员时，不能说这个目标没有试过。
+      expect(await screen.findByTestId("memory-goal-history-gap")).toHaveTextContent("未携带目标历史");
     } finally {
       globalThis.fetch = original;
     }
