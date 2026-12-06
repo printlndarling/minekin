@@ -24,8 +24,11 @@ export function goalSourceNote(goal: GoalInfo): string {
   }
   const fields = goal.fieldsFromEnvironment.map((field) => FIELD_LABELS[field]);
   if (!goal.configured) {
+    // The empty state already says no goal is set. A sentence here earns its
+    // place only when it adds the source fact the empty state cannot carry: the
+    // environment wrote some fields and they still did not make a goal.
     return fields.length === 0
-      ? "启动环境和保存设置都没有给出目标产物，所以下次运行没有目标。"
+      ? ""
       : `启动环境写了${fields.join("、")}，但没有可用的目标产物，所以下次运行没有目标。`;
   }
   if (fields.length === 0) {

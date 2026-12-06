@@ -224,6 +224,49 @@ describe("任务面板：失败与覆盖边界", () => {
     }
   });
 
+  it("环境只写了数量、凑不成目标时，说明写了哪一项，不重复一句没有目标", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/goal")) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: GOAL_SCHEMA_VERSION,
+            configured: false,
+            milestone: null,
+            plan: null,
+            precondition: null,
+            loadError: null,
+            environmentError: null,
+            goalError: null,
+            fieldsFromEnvironment: ["goal_quantity"],
+            csrfToken: "a-live-csrf-token",
+            observedAt: new Date().toISOString(),
+            staleAfterMs: 8000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="task"
+        />,
+      );
+      expect(await screen.findByTestId("goal-empty")).toHaveTextContent("还没有可用的目标产物");
+      const note = await screen.findByTestId("goal-source-note");
+      expect(note).toHaveTextContent("启动环境写了数量");
+      expect(note).toHaveTextContent("没有可用的目标产物");
+      expect(note).not.toHaveTextContent("启动环境和保存设置都没有");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it("启动环境文件读不出来时具名报错，不显示「尚未设置目标」", async () => {
     const original = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
