@@ -4,7 +4,7 @@ import { isKnown, type Signal } from "../domain/signals";
 import { useGoalRead } from "../hooks/useGoalController";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
-import { boundaryCopy, goalErrorNotes, goalIsStale, goalSourceNote } from "./GoalPanel";
+import { boundaryCopy, GoalErrorNotes, goalIsStale, goalSourceNote } from "./GoalPanel";
 import { emptyText, memoryIsStale, statusLabel } from "./MemoryPanel";
 import styles from "./mind.module.css";
 
@@ -70,15 +70,7 @@ export function MindGoalPanel({
               : `读数新鲜（观测于 ${goal.observedAt}）。`}
           </p>
 
-          {goalErrorNotes(goal).map((note) => (
-            <p
-              key={note.kind}
-              className={styles.readFailure}
-              data-testid={`mind-goal-${note.kind}-error`}
-            >
-              {note.text}
-            </p>
-          ))}
+          <GoalErrorNotes goal={goal} testIdPrefix="mind-goal" className={styles.readFailure} />
 
           {goal.configured === false ? (
             goal.loadError === null && goal.environmentError === null && goal.goalError === null ? (
