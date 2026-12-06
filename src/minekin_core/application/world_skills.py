@@ -2825,7 +2825,8 @@ class WorldSkills:
         blocked-step answer (one hop, then a named end), and arrival is a reading
         inside `MOVETO_ARRIVAL_BLOCKS`. A place past `MOVETO_MAX_BLOCKS` is refused
         by name rather than walked at for a window it cannot reach, and a reading
-        that never says where the body is refuses too — absence is not zero.
+        that never says where the body is refuses too — absence is not zero. A walk
+        that stops early says where it stopped and how far was left.
         """
 
         for capability in (MOVE_CAPABILITY, AIM_CAPABILITY):
@@ -2863,6 +2864,38 @@ class WorldSkills:
         steps = 0
         jumps = 0
 
+        def failure_details(
+            phase: str, *, newest: WorldObservationValue | None = None
+        ) -> dict[str, str]:
+            """What the failed walk saw, in the same shape a partial collect reports.
+
+            A step count alone cannot say whether the body kept moving or stood
+            against a wall. The newest position and the distance left answer that;
+            the window and blocked counters say why the walk stopped now.
+            """
+
+            reading_here = newest or self._observations.latest or current
+            position_here = _horizontal_position(reading_here)
+            remaining_ns = max(0, deadline - monotonic_ns())
+            details = {
+                "phase": phase,
+                "target": f"{x:.2f},{z:.2f}",
+                "steps": str(steps),
+                "blocked_steps": str(blocked),
+                "window_remaining_ms": str(remaining_ns // 1_000_000),
+                "newest_checked_tick": str(reading_here.game_tick),
+            }
+            if position_here is None:
+                details["position_known"] = "false"
+            else:
+                details["position"] = f"{position_here[0]:.2f},{position_here[1]:.2f}"
+                details["distance_blocks"] = (
+                    f"{math.hypot(x - position_here[0], z - position_here[1]):.2f}"
+                )
+            if jumps:
+                details["jumps"] = str(jumps)
+            return details
+
         def arrived(current: WorldObservationValue, distance: float) -> SkillOutcome:
             details = {
                 "target": f"{x:.2f},{z:.2f}",
@@ -2895,7 +2928,14 @@ class WorldSkills:
                 # The reading that carried the body stopped saying where it is;
                 # without that this walk cannot re-aim, and inventing a bearing
                 # would be steering at nothing. Both refusals are named.
-                return _refusal_outcome("MOVE_POSITION_UNKNOWN", action_id, current)
+                return SkillOutcome(
+                    result=ActionResultClass.FAILED,
+                    reason="MOVE_POSITION_UNKNOWN",
+                    action_id=action_id,
+                    pre_tick=pre.game_tick,
+                    post_tick=current.game_tick,
+                    details=failure_details("position", newest=current),
+                )
             px, pz = position
             bearing, _ = angle_to_degrees(dx=x - px, dy=0.0, dz=z - pz)
             if not await self._aim_until_arrived(
@@ -2907,7 +2947,7 @@ class WorldSkills:
                     action_id=action_id,
                     pre_tick=pre.game_tick,
                     post_tick=current.game_tick,
-                    details={"target": f"{x:.2f},{z:.2f}", "steps": str(steps)},
+                    details=failure_details("aim"),
                 )
             # Turning can take several frames. Position or screen changes during
             # that wait must be read before pressing forward.
@@ -2975,34 +3015,23 @@ class WorldSkills:
                 blocked = 0
             last_distance = now_distance
             if blocked >= APPROACH_MAX_BLOCKED_STEPS:
-                details = {
-                    "target": f"{x:.2f},{z:.2f}",
-                    "distance_blocks": f"{now_distance:.2f}",
-                    "steps": str(steps),
-                    "newest_checked_tick": str(current.game_tick),
-                }
-                if jumps:
-                    details["jumps"] = str(jumps)
                 return SkillOutcome(
                     result=ActionResultClass.UNKNOWN,
                     reason="MOVE_PATH_BLOCKED",
                     action_id=action_id,
                     pre_tick=pre.game_tick,
                     post_tick=current.game_tick,
-                    details=details,
+                    details=failure_details("blocked", newest=current),
                 )
         latest = self._observations.latest or current
+        phase = "steps_exhausted" if steps >= MOVETO_MAX_STEPS else "window_spent"
         return SkillOutcome(
             result=ActionResultClass.UNKNOWN,
             reason="MOVE_NOT_CONFIRMED",
             action_id=action_id,
             pre_tick=pre.game_tick,
             post_tick=latest.game_tick,
-            details={
-                "target": f"{x:.2f},{z:.2f}",
-                "steps": str(steps),
-                "newest_checked_tick": str(latest.game_tick),
-            },
+            details=failure_details(phase, newest=latest),
         )
 
     async def look_at_entity(
