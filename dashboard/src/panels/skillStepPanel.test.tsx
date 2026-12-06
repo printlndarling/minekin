@@ -79,6 +79,24 @@ describe("技能步面板：known 组逐成员、缺组具名、绝不折叠成 
     expect(decodeSnapshotPayload(wire, "gateway").ok).toBe(false);
   });
 
+  it("决策理由单独成行：模型为什么选这一步，与结果失败原因分开", () => {
+    const snapshot = snapshotFrom(buildMockBundle("healthy_run_07", NOW).snapshot, "mock");
+    render(<SkillStepPanel snapshot={snapshot} />);
+    const decision = screen.getByTestId("skill-step-决策理由");
+    expect(decision).toHaveTextContent("原木已经够了");
+    expect(decision).not.toHaveTextContent("没有失败原因可报");
+    expect(screen.getByTestId("skill-step-结果原因")).toHaveTextContent("没有失败原因可报");
+  });
+
+  it("旧快照字节没有决策理由成员：具名缺口，不把缺席当成模型没写理由", () => {
+    const wire = buildMockBundle("healthy_run_07", NOW).snapshot;
+    const group = wire.skillSteps as Record<string, unknown>;
+    const value = group.value as Record<string, unknown>;
+    delete value.decisionReason;
+    render(<SkillStepPanel snapshot={snapshotFrom(wire, "gateway")} />);
+    expect(screen.getByTestId("skill-step-决策理由")).toHaveTextContent("未携带决策理由");
+  });
+
   it("展示记录过的经历计数和省略边界，不把未知改成成功", () => {
     const wire = buildMockBundle("healthy_run_07", NOW).snapshot;
     const group = wire.skillSteps as Record<string, unknown>;

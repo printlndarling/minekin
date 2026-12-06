@@ -1237,6 +1237,47 @@ def _mind_step_product(intent: MindIntent) -> str:
     return calls[0].product_id if calls else ""
 
 
+def autonomous_step_payload(
+    step: AutonomousStep,
+    *,
+    goal: str,
+    goal_product_id: str,
+    model_usage: Mapping[str, object],
+) -> dict[str, Any]:
+    """The `SkillStepRecorded` payload for one concluded autonomous step.
+
+    `reason` is the verdict's failure token, empty for a confirmed step. `decision_reason`
+    is the sentence the intent carries for choosing this step: the model's answer when the
+    answer gave one, otherwise the short sentence this side built while resolving the call.
+    `Decision.reason` redacted and bounded the model's part before the intent held it. They
+    are separate members because a confirmed step has no failure to report and still has a
+    reason for existing.
+
+    The value is written even when empty, so a row of this shape never leaves a reader
+    guessing whether the member is absent because the writer is older or because the
+    decision came without one.
+    """
+
+    return {
+        "skill": step.intent.skill,
+        "result": step.outcome.result.value,
+        "reason": step.outcome.reason,
+        "decision_reason": step.intent.reason,
+        "action_id": step.outcome.action_id,
+        "attribution": "" if step.attribution is None else step.attribution.value,
+        "decision_source": step.intent.source,
+        "model_refusal": step.intent.model_refusal,
+        "goal": goal,
+        "model_usage": dict(model_usage),
+        "product_id": _mind_step_product(step.intent),
+        "goal_product_id": goal_product_id,
+        # Where the verdict's reading put the body (block floor), or null when
+        # that reading carried no honest position. The anchor the place recall
+        # reads; which world it belongs to is the run's own AuthPolicyFrozen.
+        "place": None if step.place is None else dict(step.place),
+    }
+
+
 def _shown_commitment_references(
     observation_ref: str, session_history: Mapping[str, object]
 ) -> frozenset[str]:
@@ -2438,23 +2479,12 @@ async def start_and_supervise(
             # the run document is the only other place it appears, and nothing downstream
             # of this process can read that until the run is sealed.
             await record_skill_step(
-                {
-                    "skill": step.intent.skill,
-                    "result": step.outcome.result.value,
-                    "reason": step.outcome.reason,
-                    "action_id": step.outcome.action_id,
-                    "attribution": ("" if step.attribution is None else step.attribution.value),
-                    "decision_source": step.intent.source,
-                    "model_refusal": step.intent.model_refusal,
-                    "goal": mind.direction,
-                    "model_usage": ModelUsageTotals.capture(mind.ledger).as_document(),
-                    "product_id": _mind_step_product(step.intent),
-                    "goal_product_id": "" if mind.goal is None else mind.goal.product_id,
-                    # Where the verdict's reading put the body (block floor), or null when
-                    # that reading carried no honest position. The anchor the place recall
-                    # reads; which world it belongs to is the run's own AuthPolicyFrozen.
-                    "place": None if step.place is None else dict(step.place),
-                }
+                autonomous_step_payload(
+                    step,
+                    goal=mind.direction,
+                    goal_product_id="" if mind.goal is None else mind.goal.product_id,
+                    model_usage=ModelUsageTotals.capture(mind.ledger).as_document(),
+                )
             )
             if step.intent.commitment is not None:
                 # Slice B's judging site: the candidate the honoured decision carried
@@ -2496,14 +2526,16 @@ async def start_and_supervise(
                 await record(KIN_SAID, said, source=EventSource.CORE, trust_class=TrustClass.CORE)
 
         async def on_plan_step(step: SkillStep) -> None:
-            # A scripted sequence has no goal and no model to refuse, so the two names the
-            # mind would carry are written empty rather than omitted: an omitted field reads
-            # as a projection bug, an empty one reads as the answer this run actually has.
+            # A scripted sequence has no goal, no model decision and no model to refuse, so
+            # the names the mind would carry are written empty rather than omitted: an
+            # omitted field reads as a projection bug, an empty one reads as the answer
+            # this run actually has.
             await record_skill_step(
                 {
                     "skill": step.name,
                     "result": step.outcome.result.value,
                     "reason": step.outcome.reason,
+                    "decision_reason": "",
                     "action_id": step.outcome.action_id,
                     "attribution": "",
                     "decision_source": "OPERATOR_PLAN",

@@ -933,6 +933,7 @@ def test_a_snapshot_answers_the_same_twice(tmp_path: Path) -> None:
 # The payload shape `cli/session.py::on_run_skills` writes: one row per concluded step,
 # all-JSON scalars, and every empty member written as the empty string rather than omitted.
 SKILL_GOAL = "先挖到木头，再合成木镐"  # noqa: RUF001 -- the fullwidth comma is Chinese prose, not a typo
+MODEL_REASON = "原木已经够了，先在工作台合成木镐。"  # noqa: RUF001 -- Chinese prose, not a typo
 
 
 def skill_step(
@@ -944,12 +945,14 @@ def skill_step(
     decision_source: str,
     goal: str = SKILL_GOAL,
     action_id: str | None = None,
+    decision_reason: str = "",
 ) -> dict[str, object]:
     return {
         "step_index": index,
         "skill": skill,
         "result": result,
         "reason": reason,
+        "decision_reason": decision_reason,
         "action_id": action_id if action_id is not None else f"act-{index}",
         "attribution": attribution,
         "decision_source": decision_source,
@@ -996,9 +999,83 @@ def test_skill_step_rows_project_the_newest_step_and_the_count(tmp_path: Path) -
     assert reported(group, "decisionSource") == "DECISION_FROM_MODEL"
     assert named_gap(group, "modelRefusal")
     assert reported(group, "stepCount") == 2
+    # The row shape now writes an empty decision reason for a model step whose answer
+    # carried none; that stays a named gap, not an invented sentence.
+    assert "没有记下决策理由" in named_gap(group, "decisionReason")
     # Cost and model config are not ledger readings: named gaps that say where they live.
     assert "run document" in named_gap(group, "modelCost")
     assert "run document" in named_gap(group, "modelConfig")
+
+
+def test_a_model_step_projects_the_reason_it_gave_for_choosing_the_step(tmp_path: Path) -> None:
+    """The decision's own sentence reaches the snapshot, beside the outcome's token.
+
+    A confirmed step has no failure reason, so without this member the panel could say what
+    happened and by whom but not why. The compact timeline line stays token-scale: it is
+    built from `_SKILL_STEP_DETAIL_FIELDS`, which does not carry free prose.
+    """
+
+    joined_run(tmp_path)
+    record(
+        tmp_path,
+        SKILL_STEP_RECORDED,
+        skill_step(
+            1,
+            "craft",
+            "CONFIRMED",
+            "",
+            "",
+            "DECISION_FROM_MODEL",
+            decision_reason=MODEL_REASON,
+        ),
+    )
+
+    group = signal(snapshot_of(tmp_path), "skillSteps")
+    assert reported(group, "decisionReason") == MODEL_REASON
+    events = build_timeline(tmp_path, limit=2)
+    assert "原木已经够了" not in str(events[0]["detail"])
+
+
+def test_a_local_step_says_there_is_no_model_reason_to_report(tmp_path: Path) -> None:
+    """A local protection or rules step has no model sentence; that is a named absence.
+
+    The row writes an empty `decision_reason` on purpose. Rendering it as an unknown
+    reading would suggest a record was lost, when the decision was never the model's.
+    """
+
+    joined_run(tmp_path)
+    record(
+        tmp_path,
+        SKILL_STEP_RECORDED,
+        skill_step(1, "retreat", "CONFIRMED", "", "", "local_reflection"),
+    )
+
+    group = signal(snapshot_of(tmp_path), "skillSteps")
+    gap = named_gap(group, "decisionReason")
+    assert "本地代码" in gap
+    assert "没有模型自述的理由" in gap
+    entry = as_object(member(group, "decisionReason")["gap"], "decisionReason is a gap")
+    assert entry["status"] == "unavailable"
+
+
+def test_a_legacy_step_row_does_not_invent_a_decision_reason(tmp_path: Path) -> None:
+    """Rows written before the member existed keep reading as a gap, not as `""`.
+
+    The ledger is append-only: an old row cannot gain the member. The projection names
+    that fact and leaves the value null instead of turning absence into an empty claim.
+    """
+
+    joined_run(tmp_path)
+    legacy = skill_step(1, "craft", "CONFIRMED", "", "", "DECISION_FROM_MODEL")
+    del legacy["decision_reason"]
+    record(tmp_path, SKILL_STEP_RECORDED, legacy)
+
+    group = signal(snapshot_of(tmp_path), "skillSteps")
+    entry = as_object(member(group, "decisionReason")["gap"], "decisionReason is a gap")
+    assert entry["status"] == "unknown"
+    gap = named_gap(group, "decisionReason")
+    assert "早于该成员" in gap
+    assert "不补造" in gap
 
 
 def _autonomous_run_document(arguments: Mapping[str, object]) -> bytes:
@@ -1304,6 +1381,9 @@ def test_a_scripted_run_names_the_goal_gap_instead_of_an_empty_value(tmp_path: P
     assert reported(group, "decisionSource") == "OPERATOR_PLAN"
     refusal_gap = named_gap(group, "modelRefusal")
     assert "不经过模型" in refusal_gap
+    decision_gap = named_gap(group, "decisionReason")
+    assert "--skill-plan" in decision_gap
+    assert "没有模型自述的理由" in decision_gap
     assert reported(group, "result") == "UNKNOWN"
     assert reported(group, "reason") == "NO_CONFIRMING_OBSERVATION"
     assert "attribution" in named_gap(group, "attribution").lower()

@@ -363,6 +363,37 @@ describe("skillSteps 组：缺组的旧字节、带组的新字节与成员判�
     const malformed = { ...FAILED_STEP, behaviorParameters: { value: null } };
     expect(decodeSnapshotPayload(withSkillSteps(realWire(), malformed), "gateway").ok).toBe(false);
   });
+
+  it("向后兼容：FAILED_STEP 早于 decisionReason 成员 ⇒ 合成具名缺口，其余成员照读", () => {
+    const decoded = decodeSnapshotPayload(withSkillSteps(realWire(), FAILED_STEP), "gateway");
+    if (!decoded.ok) throw new Error("应解码成功");
+    const group = mustKnow(decoded.snapshot.skillSteps, "skillSteps");
+    expect(fieldValue(group.decisionReason)).toBeNull();
+    expect(fieldGap(group.decisionReason)?.status).toBe("not_wired");
+    expect(fieldGap(group.decisionReason)?.reason).toContain("未携带决策理由");
+  });
+
+  it("decisionReason 有值：模型自述的决策理由原样解码，和结果原因互不替代", () => {
+    const withValue = { ...FAILED_STEP, decisionReason: wireFilled("原木够了，先合成木镐。") };
+    const decoded = decodeSnapshotPayload(withSkillSteps(realWire(), withValue), "gateway");
+    if (!decoded.ok) throw new Error("应解码成功");
+    const group = mustKnow(decoded.snapshot.skillSteps, "skillSteps");
+    expect(fieldValue(group.decisionReason)).toBe("原木够了，先合成木镐。");
+    expect(fieldValue(group.reason)).toBe("SCREEN_NOT_CONFIRMED");
+  });
+
+  it("decisionReason 具名缺口照收；成员存在却畸形 ⇒ 整读拒绝", () => {
+    const asGap = {
+      ...FAILED_STEP,
+      decisionReason: wireGapField("unavailable", "这一步由本地代码决定（安全保护或规则策略），没有模型自述的理由。"),
+    };
+    const gapDecoded = decodeSnapshotPayload(withSkillSteps(realWire(), asGap), "gateway");
+    if (!gapDecoded.ok) throw new Error("应解码成功");
+    expect(fieldGap(mustKnow(gapDecoded.snapshot.skillSteps, "skillSteps").decisionReason)?.status).toBe("unavailable");
+
+    const malformed = { ...FAILED_STEP, decisionReason: { value: null } };
+    expect(decodeSnapshotPayload(withSkillSteps(realWire(), malformed), "gateway").ok).toBe(false);
+  });
 });
 
 describe("alerts 信封（§5.3 ALERT_SOURCE_AMBIGUITY）", () => {
