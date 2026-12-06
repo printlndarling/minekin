@@ -39,6 +39,29 @@ describe("会话面板：显示观察到的会话", () => {
     expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
   });
 
+  it("观测时间读不出来时按陈旧显示，不把坏时间当成新鲜读数", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).includes("/dashboard/session")) {
+        const wire = gatewaySession(null, []);
+        wire.observedAt = "不是时间";
+        return jsonResponse(wire);
+      }
+      return jsonResponse({}, 404);
+    }) as typeof fetch;
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="session"
+        />,
+      );
+      expect(await screen.findByTestId("session-freshness")).toHaveTextContent("读数已陈旧");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it("会话读数失败时面板保持挂载并具名报错，不铺一个可用的假表单", async () => {
     openSession("read_failed");
     const failure = await screen.findByTestId("session-read-failure");

@@ -4,8 +4,9 @@ import { isKnown, type Signal } from "../domain/signals";
 import { useGoalRead } from "../hooks/useGoalController";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
-import { boundaryCopy, GoalErrorNotes, goalIsStale, goalSourceNote } from "./GoalPanel";
-import { emptyText, memoryIsStale, statusLabel } from "./MemoryPanel";
+import { readingIsStale } from "../lib/format";
+import { boundaryCopy, GoalErrorNotes, goalSourceNote } from "./GoalPanel";
+import { emptyText, statusLabel } from "./MemoryPanel";
 import styles from "./mind.module.css";
 
 /**
@@ -65,7 +66,7 @@ export function MindGoalPanel({
       {goal === null ? null : (
         <>
           <p className={styles.freshness} data-testid="mind-goal-freshness">
-            {goalIsStale(goal.observedAt, goal.staleAfterMs, nowMs)
+            {readingIsStale(goal.observedAt, goal.staleAfterMs, nowMs)
               ? "读数已陈旧：以最新一次成功读取为准。"
               : `读数新鲜（观测于 ${goal.observedAt}）。`}
           </p>
@@ -170,7 +171,7 @@ export function MindMemoryPanel({
             完整内容（含地点、目标尝试与上次会话）在「记忆 · 承诺、信念与地点」页；这些是历史记录，不是当前事实，也不是动作许可。
           </p>
           <p className={styles.freshness}>
-            {memoryIsStale(memory.observedAt, memory.staleAfterMs, nowMs)
+            {readingIsStale(memory.observedAt, memory.staleAfterMs, nowMs)
               ? `历史读数已陈旧（本次读取于 ${memory.observedAt}）：记录时间见记忆页。`
               : `本次读取于 ${memory.observedAt}；记录时间见记忆页。`}
           </p>

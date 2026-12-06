@@ -26,6 +26,16 @@ export function formatNumber(value: number, digits: number = 1): string {
 }
 
 /**
+ * Whether a read's own observation time is older than its stated window. An
+ * unreadable time counts as stale: a clock the page cannot parse is not evidence
+ * that the reading is current, and no panel may call it fresh.
+ */
+export function readingIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
+  const at = Date.parse(observedAt);
+  return !Number.isFinite(at) || nowMs - at > staleAfterMs;
+}
+
+/**
  * Wall time as a span rather than a point in the past. The disconnect counter
  * needs it: "连续 N 次" says nothing about how long the panel has been deaf, and
  * `formatAge` would render the outage start as「15 秒前」, a timestamp, not a duration.

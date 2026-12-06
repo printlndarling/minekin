@@ -21,6 +21,7 @@ import type {
 } from "../domain/model";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
+import { readingIsStale } from "../lib/format";
 import styles from "./memory.module.css";
 
 const SOURCE_NOTE =
@@ -72,7 +73,7 @@ export function MemoryPanel({
       {memory === null ? null : (
         <>
           <p className={styles.freshness} data-testid="memory-freshness">
-            {memoryIsStale(memory.observedAt, memory.staleAfterMs, nowMs)
+            {readingIsStale(memory.observedAt, memory.staleAfterMs, nowMs)
               ? `历史读数已陈旧（本次读取于 ${memory.observedAt}）：记录时间见各行，陈旧不改变记录本身。`
               : `历史读数（本次读取于 ${memory.observedAt}）：记录时间见各行，不是当前世界事实。`}
           </p>
@@ -156,12 +157,6 @@ export function MemoryPanel({
       )}
     </Panel>
   );
-}
-
-export function memoryIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
-  const at = Date.parse(observedAt);
-  if (Number.isNaN(at)) return true;
-  return nowMs - at > staleAfterMs;
 }
 
 /** Why a packet has no rows, said differently for an empty ledger and a ledger it could not open. */
