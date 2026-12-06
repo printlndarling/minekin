@@ -36,6 +36,14 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     expect(conclusions).toHaveTextContent("key-alex");
     expect(conclusions).toHaveTextContent("Alex 说话算话");
     expect(conclusions).toHaveTextContent("Kin 自己过去的判断");
+
+    const spots = screen.getByTestId("memory-places");
+    expect(spots).toHaveTextContent("去过的地点");
+    expect(spots).toHaveTextContent("(3, 64, -2)");
+    expect(spots).toHaveTextContent("break_seen_block");
+    expect(spots).toHaveTextContent("不是 Kin 当前的位置");
+    expect(spots).toHaveTextContent("不能说明是同一个存档");
+
     expect(screen.getByTestId("memory-freshness")).toHaveTextContent("历史");
 
     // 这一页没有任何写入控件：导航在面板之外，内存行只由 Core 的判定点写入。
@@ -93,6 +101,8 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
       expect(screen.getByTestId("memory-beliefs-empty")).toHaveTextContent("还没有可读的人物结论");
       // 空不证明心里空：面板同时说明这是账本读数。
       expect(screen.getByTestId("memory-commitments-empty")).toHaveTextContent("历史");
+      // 旧字节没有地点包：缺口要具名，不能读成“没去过任何地方”。
+      expect(await screen.findByTestId("memory-places-gap")).toHaveTextContent("未携带地点");
     } finally {
       globalThis.fetch = original;
     }

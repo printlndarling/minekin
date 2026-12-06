@@ -21,14 +21,40 @@ from typing import Any
 
 import pytest
 
+from gateway import server_config
 from gateway.memory_read import MEMORY_PATH, SCHEMA, memory_read
 from gateway.readmodel import STALE_AFTER_MS
 from gateway.server import GatewayServer, ReadRequestHandler, ReadService
-from gateway_support import joined_run, record
-from minekin_core.adapters.sqlite.session_log import BELIEF_RECORDED, COMMITMENT_RECORDED
+from gateway_support import joined_run, policy_payload, record, seed_kin
+from minekin_core.adapters.sqlite.session_log import (
+    AUTH_POLICY_FROZEN,
+    BELIEF_RECORDED,
+    COMMITMENT_RECORDED,
+    SKILL_STEP_RECORDED,
+)
 from minekin_core.application.ports.clock import FakeClock
 
 _TIMEOUT = 10
+
+
+def _save(root: Path, *, revision: int = 0, host: str = "127.0.0.1", port: int = 25566) -> None:
+    status, _document = server_config.save_from_request(
+        root, body={"revision": revision, "fields": {"host": host, "port": port}}
+    )
+    assert status == 200
+
+
+def _place_step(root: Path, *, x: int, y: int, z: int) -> None:
+    record(
+        root,
+        SKILL_STEP_RECORDED,
+        {
+            "skill": "break_seen_block",
+            "result": "CONFIRMED",
+            "reason": "",
+            "place": {"x": x, "y": y, "z": z},
+        },
+    )
 
 
 def _packet(document: dict[str, Any], key: str) -> dict[str, Any]:
@@ -97,6 +123,69 @@ def test_an_empty_ledger_reads_as_not_retrieved_not_as_an_empty_mind(tmp_path: P
         assert _records(document[key]) == [], key
 
 
+def test_places_come_from_the_run_scoped_to_the_saved_target(tmp_path: Path) -> None:
+    """The saved target names one profile; a run frozen under that name is its history.
+
+    The target's name is derived from the endpoint, not one constant shared by
+    every saved server. Without that, a coordinate from one endpoint would be
+    presented as belonging to another, since the profile id is the only world
+    scope the ledger has.
+    """
+
+    seed_kin(tmp_path)
+    _save(tmp_path)
+    profile_id = server_config.saved_profile_id(tmp_path)
+    assert profile_id.startswith("dashboard-server-")
+    record(tmp_path, AUTH_POLICY_FROZEN, policy_payload() | {"server_profile_id": profile_id})
+    _place_step(tmp_path, x=3, y=64, z=-2)
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    places = _packet(document, "places")
+    assert places["retriever_version"] == "place-history-v1"
+    assert places["status"] == "found"
+    assert places["freshness"] == "historical"
+    assert places["current_world_applicability"] == "same_profile"
+    assert places["world_identity"] == "unconfirmed"
+    assert places["anchor"] == {"kind": "world_scope", "value": profile_id}
+    assert [row["place"] for row in _records(places)] == [{"x": 3, "y": 64, "z": -2}]
+    assert _records(places)[0]["server_profile_id"] == profile_id
+
+
+def test_without_a_saved_target_the_read_carries_no_coordinates(tmp_path: Path) -> None:
+    seed_kin(tmp_path)
+    record(tmp_path, AUTH_POLICY_FROZEN, policy_payload())
+    _place_step(tmp_path, x=3, y=64, z=-2)
+
+    places = _packet(memory_read(tmp_path, kin_selector=None, clock=FakeClock()), "places")
+
+    assert places["status"] == "world_unknown"
+    assert places["current_world_applicability"] == "unknown"
+    assert places["anchor"] == {"kind": "world_scope", "value": ""}
+    assert places["records"] == []
+
+
+def test_changing_the_saved_target_stops_carrying_the_old_targets_places(
+    tmp_path: Path,
+) -> None:
+    seed_kin(tmp_path)
+    _save(tmp_path)
+    old_profile_id = server_config.saved_profile_id(tmp_path)
+    record(tmp_path, AUTH_POLICY_FROZEN, policy_payload() | {"server_profile_id": old_profile_id})
+    _place_step(tmp_path, x=3, y=64, z=-2)
+
+    _save(tmp_path, revision=1, host="192.0.2.1")
+    new_profile_id = server_config.saved_profile_id(tmp_path)
+    assert new_profile_id != old_profile_id
+
+    places = _packet(memory_read(tmp_path, kin_selector=None, clock=FakeClock()), "places")
+
+    assert places["status"] == "not_retrieved"
+    assert places["records"] == []
+    assert places["records_from_other_worlds"] == 1
+    assert places["anchor"] == {"kind": "world_scope", "value": new_profile_id}
+
+
 @pytest.fixture
 def base_url(tmp_path: Path) -> Iterator[str]:
     joined_run(tmp_path)
@@ -121,6 +210,7 @@ def test_the_memory_route_serves_the_packets_over_http(base_url: str) -> None:
     assert document["schemaVersion"] == SCHEMA
     assert "commitments" in document
     assert "beliefs" in document
+    assert document["places"]["status"] == "world_unknown"
     assert "csrfToken" not in document
 
 

@@ -46,6 +46,22 @@ function belief(over: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+function place(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    event_id: "event-place-1",
+    event_position: 9,
+    run_id: "run-a",
+    observed_at_utc: "2026-12-06T00:00:00+00:00",
+    source: "CORE",
+    trust_class: "CORE",
+    skill: "break_seen_block",
+    result: "CONFIRMED",
+    place: { x: 3, y: 64, z: -2 },
+    server_profile_id: "dashboard-server-0123456789abcdef",
+    ...over,
+  };
+}
+
 function commitments(over: Record<string, unknown>): Record<string, unknown> {
   return {
     retriever_version: "commitments-v2",
@@ -76,6 +92,26 @@ function beliefs(over: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+function places(over: Record<string, unknown>): Record<string, unknown> {
+  return {
+    retriever_version: "place-history-v1",
+    status: "found",
+    freshness: "historical",
+    current_world_applicability: "same_profile",
+    world_identity: "unconfirmed",
+    world_identity_reason: "profile_is_not_a_save_key",
+    anchor: { kind: "world_scope", value: "dashboard-server-0123456789abcdef" },
+    scan_limit: 128,
+    record_limit: 6,
+    records_omitted_within_scan: 0,
+    records_from_other_worlds: 0,
+    records_without_world: 0,
+    skipped_unreadable: 0,
+    records: [place({})],
+    ...over,
+  };
+}
+
 function doc(over: Record<string, unknown>): Record<string, unknown> {
   return {
     schemaVersion: MEMORY_SCHEMA_VERSION,
@@ -83,6 +119,7 @@ function doc(over: Record<string, unknown>): Record<string, unknown> {
     staleAfterMs: 8_000,
     commitments: commitments({}),
     beliefs: beliefs({}),
+    places: places({}),
     ...over,
   };
 }
@@ -188,6 +225,117 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(decoded.ok).toBe(false);
     if (decoded.ok) return;
     expect(decoded.issues.join("；")).toContain("record_limit");
+  });
+
+  it("地点包保留世界范围与「档案不是存档键」的说明，坐标逐轴带出", () => {
+    const decoded = decodeMemoryPayload(doc({}));
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+
+    const packet = decoded.memory.places;
+    if (!("value" in packet)) throw new Error("地点包应可读");
+    expect(packet.value.retrieverVersion).toBe("place-history-v1");
+    expect(packet.value.status).toBe("found");
+    expect(packet.value.freshness).toBe("historical");
+    expect(packet.value.anchor).toEqual({
+      kind: "world_scope",
+      value: "dashboard-server-0123456789abcdef",
+    });
+    expect(packet.value.worldIdentity).toBe("unconfirmed");
+    expect(packet.value.worldIdentityReason).toBe("profile_is_not_a_save_key");
+    const record = packet.value.records[0];
+    if (record === undefined) throw new Error("地点包应含一条地点");
+    expect(record.place).toEqual({ x: 3, y: 64, z: -2 });
+    expect(record.skill).toBe("break_seen_block");
+    expect(record.result).toBe("CONFIRMED");
+    expect(record.serverProfileId).toBe("dashboard-server-0123456789abcdef");
+  });
+
+  it("旧版 Gateway 的字节没有地点包时给出具名缺口，不把缺席当成没有地点", () => {
+    const older = doc({});
+    delete older.places;
+
+    const decoded = decodeMemoryPayload(older);
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const packet = decoded.memory.places;
+    expect("gap" in packet).toBe(true);
+    if (!("gap" in packet)) return;
+    expect(packet.gap.status).toBe("not_wired");
+    expect(packet.gap.reason).toContain("未携带地点");
+  });
+
+  it("没有当前世界时地点包只能为空，坐标不许出现", () => {
+    const decoded = decodeMemoryPayload(
+      doc({
+        places: places({
+          status: "world_unknown",
+          current_world_applicability: "unknown",
+          world_identity: "unknown",
+          world_identity_reason: "current_profile_unnamed",
+          anchor: { kind: "world_scope", value: "" },
+          records: [],
+        }),
+      }),
+    );
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const packet = decoded.memory.places;
+    if (!("value" in packet)) throw new Error("地点包应可读");
+    expect(packet.value.status).toBe("world_unknown");
+    expect(packet.value.records).toEqual([]);
+    expect(packet.value.anchor.value).toBe("");
+  });
+
+  it("世界未命名却声称有世界身份，或带着坐标，整份拒解", () => {
+    const contradictory = decodeMemoryPayload(
+      doc({
+        places: places({
+          status: "world_unknown",
+          current_world_applicability: "same_profile",
+          world_identity: "unconfirmed",
+          world_identity_reason: "profile_is_not_a_save_key",
+          anchor: { kind: "world_scope", value: "" },
+          records: [],
+        }),
+      }),
+    );
+    expect(contradictory.ok).toBe(false);
+
+    const withRows = decodeMemoryPayload(
+      doc({
+        places: places({
+          status: "world_unknown",
+          current_world_applicability: "unknown",
+          world_identity: "unknown",
+          world_identity_reason: "current_profile_unnamed",
+          anchor: { kind: "world_scope", value: "" },
+        }),
+      }),
+    );
+    expect(withRows.ok).toBe(false);
+  });
+
+  it("坐标超出可走范围、不是整数或是布尔值，整份拒解", () => {
+    for (const bad of [
+      { x: 40_000_000, y: 64, z: 0 },
+      { x: 3.5, y: 64, z: 0 },
+      { x: 3, y: 64, z: true },
+    ]) {
+      const decoded = decodeMemoryPayload(
+        doc({ places: places({ records: [place({ place: bad })] }) }),
+      );
+      expect(decoded.ok).toBe(false);
+    }
+  });
+
+  it("地点行只接受 Core 自己的标签，桥或玩家来源不得混入", () => {
+    const decoded = decodeMemoryPayload(
+      doc({ places: places({ records: [place({ trust_class: "BRIDGE_FILTERED" })] }) }),
+    );
+    expect(decoded.ok).toBe(false);
   });
 
   it("导线上的 csrfToken 不进模型，也不进 DOM 可达的字段", () => {

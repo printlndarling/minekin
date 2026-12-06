@@ -36,6 +36,10 @@ import {
   type MemoryInfo,
   type MemoryPacketStatus,
   type MemoryTrustClass,
+  type PlaceCoordinates,
+  type PlaceMemory,
+  type PlacePacketStatus,
+  type PlaceRecord,
   type SavedPersona,
   type SkillExperience,
   type IdentityViewSnapshot,
@@ -1572,8 +1576,20 @@ const MEMORY_STATUSES: readonly MemoryPacketStatus[] = [
   "ledger_unavailable",
 ];
 const MEMORY_TRUST_CLASSES: readonly MemoryTrustClass[] = ["CORE", "MODEL_SUGGESTED"];
+const PLACE_STATUSES: readonly PlacePacketStatus[] = [...MEMORY_STATUSES, "world_unknown"];
+const PLACE_APPLICABILITIES = ["same_profile", "unknown"] as const;
+const PLACE_WORLD_IDENTITIES = ["unconfirmed", "unknown"] as const;
+const PLACE_WORLD_REASONS = ["profile_is_not_a_save_key", "current_profile_unnamed"] as const;
+//: Core's `MOVETO_MAX_COORDINATE`: a place outside it cannot have been read in this world.
+const PLACE_COORDINATE_LIMIT = 30_000_000;
+//: The shape Core holds a profile id to on both the frozen policy and the recall anchor.
+const PLACE_PROFILE_ID = /^[a-z0-9][a-z0-9._-]+$/;
+//: Core's `_REFERENCE`: the run id a carried place row must name.
+const PLACE_RUN_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const PLACES_ABSENT_GAP =
+  "本次读数来自早于地点成员的 Gateway 字节，未携带地点记录，不能据此判断 Kin 有没有去过哪里。";
 
-//: The exact key sets the two readers emit. A row carrying anything else is a mismatch:
+//: The exact key sets the three readers emit. A row carrying anything else is a mismatch:
 //: memory is not a place where another meaning (a permission, a preference, a world fact)
 //: may ride along under a name this panel would render as the Kin's own record.
 const COMMITMENT_KEYS = [
@@ -1599,6 +1615,18 @@ const BELIEF_KEYS = [
   "statement",
   "evidence_ref",
   "observation_ref",
+] as const;
+const PLACE_KEYS = [
+  "event_id",
+  "event_position",
+  "run_id",
+  "observed_at_utc",
+  "source",
+  "trust_class",
+  "skill",
+  "result",
+  "place",
+  "server_profile_id",
 ] as const;
 
 interface MemoryRecordBase {
@@ -1745,30 +1773,29 @@ function parseBeliefRow(raw: unknown, path: string, issues: string[]): BeliefRec
   return { ...base, subject, statement };
 }
 
-interface MemoryPacketScalars {
-  readonly status: MemoryPacketStatus;
+interface MemoryPacketBounds {
   readonly scanLimit: number;
   readonly recordLimit: number;
   readonly recordsOmittedWithinScan: number;
   readonly skippedUnreadable: number;
 }
 
+interface MemoryPacketScalars extends MemoryPacketBounds {
+  readonly status: MemoryPacketStatus;
+}
+
 /**
- * The scalars every memory packet carries, and the invariant that makes its bound honest:
- * the packet may not carry more rows than the `record_limit` it declares, and a status other
- * than `found` may not carry rows at all. A `found` packet with no rows is equally
- * contradictory — the readers only say `found` when they carried something.
+ * The counters every memory packet carries, and the invariant that makes its bound honest:
+ * the packet may not carry more rows than the `record_limit` it declares. The status and the
+ * empty/non-empty rule are the caller's, because the place packet has one status the other
+ * two never use (`world_unknown`).
  */
-function parseMemoryPacketScalars(
+function parseMemoryPacketBounds(
   rec: Record<string, unknown>,
   path: string,
   issues: string[],
   rows: readonly unknown[],
-): MemoryPacketScalars | null {
-  const status = oneOf(rec.status, MEMORY_STATUSES);
-  if (status === null) {
-    issues.push(`${path}.status: 未知取值`);
-  }
+): MemoryPacketBounds | null {
   const scanLimit = asInteger(rec.scan_limit);
   if (scanLimit === null || scanLimit < 1) {
     issues.push(`${path}.scan_limit: 缺失或不是正整数`);
@@ -1788,14 +1815,7 @@ function parseMemoryPacketScalars(
   if (recordLimit !== null && rows.length > recordLimit) {
     issues.push(`${path}.record_limit: 携带的行数超过自己声明的上限`);
   }
-  if (status !== null && status !== "found" && rows.length > 0) {
-    issues.push(`${path}.records: 非 found 状态不得携带记忆行`);
-  }
-  if (status === "found" && rows.length === 0) {
-    issues.push(`${path}.records: found 状态必须携带记忆行`);
-  }
   if (
-    status === null ||
     scanLimit === null ||
     scanLimit < 1 ||
     recordLimit === null ||
@@ -1804,13 +1824,44 @@ function parseMemoryPacketScalars(
     recordsOmittedWithinScan < 0 ||
     skippedUnreadable === null ||
     skippedUnreadable < 0 ||
-    (recordLimit !== null && rows.length > recordLimit) ||
-    (status !== null && status !== "found" && rows.length > 0) ||
+    rows.length > recordLimit
+  ) {
+    return null;
+  }
+  return { scanLimit, recordLimit, recordsOmittedWithinScan, skippedUnreadable };
+}
+
+/**
+ * The two materialized-memory packets' status and rule: a status other than `found` may not
+ * carry rows, and a `found` packet with no rows is equally contradictory — these readers only
+ * say `found` when they carried something.
+ */
+function parseMemoryPacketScalars(
+  rec: Record<string, unknown>,
+  path: string,
+  issues: string[],
+  rows: readonly unknown[],
+): MemoryPacketScalars | null {
+  const status = oneOf(rec.status, MEMORY_STATUSES);
+  if (status === null) {
+    issues.push(`${path}.status: 未知取值`);
+  }
+  const bounds = parseMemoryPacketBounds(rec, path, issues, rows);
+  if (status !== null && status !== "found" && rows.length > 0) {
+    issues.push(`${path}.records: 非 found 状态不得携带记忆行`);
+  }
+  if (status === "found" && rows.length === 0) {
+    issues.push(`${path}.records: found 状态必须携带记忆行`);
+  }
+  if (
+    status === null ||
+    bounds === null ||
+    (status !== "found" && rows.length > 0) ||
     (status === "found" && rows.length === 0)
   ) {
     return null;
   }
-  return { status, scanLimit, recordLimit, recordsOmittedWithinScan, skippedUnreadable };
+  return { status, ...bounds };
 }
 
 function parseCommitmentPacket(raw: unknown, path: string, issues: string[]): CommitmentMemory | null {
@@ -1909,16 +1960,294 @@ function parseBeliefPacket(raw: unknown, path: string, issues: string[]): Belief
   };
 }
 
+function parsePlaceCoordinates(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): PlaceCoordinates | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望坐标对象`);
+    return null;
+  }
+  if (Object.keys(rec).length !== 3 || !("x" in rec) || !("y" in rec) || !("z" in rec)) {
+    issues.push(`${path}: 坐标必须恰好带 x、y、z`);
+    return null;
+  }
+  const x = asInteger(rec.x);
+  const y = asInteger(rec.y);
+  const z = asInteger(rec.z);
+  for (const [axis, value] of [["x", x], ["y", y], ["z", z]] as const) {
+    if (value === null || Math.abs(value) > PLACE_COORDINATE_LIMIT) {
+      issues.push(`${path}.${axis}: 缺失、不是整数或超出可走范围`);
+    }
+  }
+  if (
+    x === null ||
+    y === null ||
+    z === null ||
+    Math.abs(x) > PLACE_COORDINATE_LIMIT ||
+    Math.abs(y) > PLACE_COORDINATE_LIMIT ||
+    Math.abs(z) > PLACE_COORDINATE_LIMIT
+  ) {
+    return null;
+  }
+  return { x, y, z };
+}
+
+function parsePlaceAnchor(
+  raw: unknown,
+  path: string,
+  issues: string[],
+): { readonly kind: "world_scope"; readonly value: string } | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望世界范围对象`);
+    return null;
+  }
+  if (Object.keys(rec).length !== 2 || rec.kind !== "world_scope" || !("value" in rec)) {
+    issues.push(`${path}: 必须恰好带 kind=world_scope 与 value`);
+    return null;
+  }
+  const value = asString(rec.value);
+  if (value === null || (value !== "" && !PLACE_PROFILE_ID.test(value))) {
+    issues.push(`${path}.value: 缺失或不是 Core 的档案名形状`);
+  }
+  if (value === null || (value !== "" && !PLACE_PROFILE_ID.test(value))) return null;
+  return { kind: "world_scope", value };
+}
+
+function parsePlaceRow(raw: unknown, path: string, issues: string[]): PlaceRecord | null {
+  const rec = memoryRow(raw, path, issues, PLACE_KEYS);
+  if (rec === null) return null;
+
+  // A place row is written by the step's judging site, not by the commitment or belief
+  // writers: it cites no chat line, so it has no evidence members to parse. The shared
+  // fields are checked here against the same shapes, and both writer labels must be CORE.
+  const eventId = asString(rec.event_id);
+  if (eventId === null || eventId === "" || eventId.length > 128) {
+    issues.push(`${path}.event_id: 缺失、为空或超长`);
+  }
+  const eventPosition = asInteger(rec.event_position);
+  if (eventPosition === null || eventPosition < 1) {
+    issues.push(`${path}.event_position: 缺失或不是正整数`);
+  }
+  const runId = asString(rec.run_id);
+  if (runId === null || !PLACE_RUN_ID.test(runId)) {
+    issues.push(`${path}.run_id: 缺失或不是运行的引用形状`);
+  }
+  const observedAtUtc = asString(rec.observed_at_utc);
+  if (
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc)
+  ) {
+    issues.push(`${path}.observed_at_utc: 缺失或不是带时区的时刻`);
+  }
+  if (rec.source !== "CORE") {
+    issues.push(`${path}.source: 地点行的写者必须是 CORE`);
+  }
+  if (rec.trust_class !== "CORE") {
+    issues.push(`${path}.trust_class: 地点行必须由 CORE 判定并记录`);
+  }
+  const skill = asString(rec.skill);
+  if (skill === null || skill.length > 128) {
+    issues.push(`${path}.skill: 缺失、非字符串或超过 128 字符`);
+  }
+  const result = asString(rec.result);
+  if (result === null || result.length > 128) {
+    issues.push(`${path}.result: 缺失、非字符串或超过 128 字符`);
+  }
+  const place = parsePlaceCoordinates(rec.place, `${path}.place`, issues);
+  const profileId = asString(rec.server_profile_id);
+  if (profileId === null || !PLACE_PROFILE_ID.test(profileId)) {
+    issues.push(`${path}.server_profile_id: 缺失或不是 Core 的档案名形状`);
+  }
+  if (
+    eventId === null ||
+    eventId === "" ||
+    eventId.length > 128 ||
+    eventPosition === null ||
+    eventPosition < 1 ||
+    runId === null ||
+    !PLACE_RUN_ID.test(runId) ||
+    observedAtUtc === null ||
+    observedAtUtc.length > 40 ||
+    !Number.isFinite(Date.parse(observedAtUtc)) ||
+    !/(Z|[+-]\d{2}:\d{2})$/.test(observedAtUtc) ||
+    rec.source !== "CORE" ||
+    rec.trust_class !== "CORE" ||
+    skill === null ||
+    skill.length > 128 ||
+    result === null ||
+    result.length > 128 ||
+    place === null ||
+    profileId === null ||
+    !PLACE_PROFILE_ID.test(profileId)
+  ) {
+    return null;
+  }
+  return {
+    eventId,
+    eventPosition,
+    runId,
+    observedAtUtc,
+    source: "CORE",
+    trustClass: "CORE",
+    skill,
+    result,
+    place,
+    serverProfileId: profileId,
+  };
+}
+
+function parsePlacePacket(raw: unknown, path: string, issues: string[]): PlaceMemory | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望地点包对象`);
+    return null;
+  }
+  if (rec.retriever_version !== "place-history-v1") {
+    issues.push(`${path}.retriever_version: 期望 place-history-v1`);
+  }
+  if (rec.freshness !== "historical") {
+    issues.push(`${path}.freshness: 回忆必须是 historical，不是当前位置`);
+  }
+  const status = oneOf(rec.status, PLACE_STATUSES);
+  if (status === null) {
+    issues.push(`${path}.status: 未知取值`);
+  }
+  const applicability = oneOf(rec.current_world_applicability, PLACE_APPLICABILITIES);
+  if (applicability === null) {
+    issues.push(`${path}.current_world_applicability: 未知取值`);
+  }
+  const worldIdentity = oneOf(rec.world_identity, PLACE_WORLD_IDENTITIES);
+  if (worldIdentity === null) {
+    issues.push(`${path}.world_identity: 未知取值`);
+  }
+  const worldReason = oneOf(rec.world_identity_reason, PLACE_WORLD_REASONS);
+  if (worldReason === null) {
+    issues.push(`${path}.world_identity_reason: 未知取值`);
+  }
+  const anchor = parsePlaceAnchor(rec.anchor, `${path}.anchor`, issues);
+  const rawRecords = rec.records;
+  if (!Array.isArray(rawRecords)) {
+    issues.push(`${path}.records: 期望地点行数组`);
+    return null;
+  }
+  const records: PlaceRecord[] = [];
+  for (const [index, item] of rawRecords.entries()) {
+    const row = parsePlaceRow(item, `${path}.records[${index}]`, issues);
+    if (row === null) return null;
+    if (anchor !== null && anchor.value !== "" && row.serverProfileId !== anchor.value) {
+      issues.push(`${path}.records[${index}].server_profile_id: 与包声明的世界范围不一致`);
+      return null;
+    }
+    records.push(row);
+  }
+  const bounds = parseMemoryPacketBounds(rec, path, issues, rawRecords);
+  const recordsFromOtherWorlds = asInteger(rec.records_from_other_worlds);
+  if (recordsFromOtherWorlds === null || recordsFromOtherWorlds < 0) {
+    issues.push(`${path}.records_from_other_worlds: 缺失或为负`);
+  }
+  const recordsWithoutWorld = asInteger(rec.records_without_world);
+  if (recordsWithoutWorld === null || recordsWithoutWorld < 0) {
+    issues.push(`${path}.records_without_world: 缺失或为负`);
+  }
+  if (status !== null && status !== "found" && rawRecords.length > 0) {
+    issues.push(`${path}.records: 非 found 状态不得携带地点`);
+  }
+  if (status === "found" && rawRecords.length === 0) {
+    issues.push(`${path}.records: found 状态必须携带地点`);
+  }
+  if (status === "found" && worldIdentity !== null && worldIdentity !== "unconfirmed") {
+    issues.push(`${path}.world_identity: 找到地点时必须说明档案不等于存档`);
+  }
+  if (status === "found" && applicability !== null && applicability !== "same_profile") {
+    issues.push(`${path}.current_world_applicability: 找到地点时必须标为同一档案`);
+  }
+  if (status === "world_unknown") {
+    if (anchor !== null && anchor.value !== "") {
+      issues.push(`${path}.anchor: 世界未命名时不得带档案名`);
+    }
+    if (applicability !== null && applicability !== "unknown") {
+      issues.push(`${path}.current_world_applicability: 世界未命名时必须为 unknown`);
+    }
+    if (worldIdentity !== null && worldIdentity !== "unknown") {
+      issues.push(`${path}.world_identity: 世界未命名时必须为 unknown`);
+    }
+    if (worldReason !== null && worldReason !== "current_profile_unnamed") {
+      issues.push(`${path}.world_identity_reason: 世界未命名时必须是 current_profile_unnamed`);
+    }
+  }
+  if (worldIdentity === "unconfirmed") {
+    if (worldReason !== null && worldReason !== "profile_is_not_a_save_key") {
+      issues.push(`${path}.world_identity_reason: 未确认时必须说明档案不是存档键`);
+    }
+    if (applicability !== null && applicability !== "same_profile") {
+      issues.push(`${path}.current_world_applicability: 未确认时必须标为同一档案`);
+    }
+  }
+  if (
+    rec.retriever_version !== "place-history-v1" ||
+    rec.freshness !== "historical" ||
+    status === null ||
+    applicability === null ||
+    worldIdentity === null ||
+    worldReason === null ||
+    anchor === null ||
+    bounds === null ||
+    recordsFromOtherWorlds === null ||
+    recordsFromOtherWorlds < 0 ||
+    recordsWithoutWorld === null ||
+    recordsWithoutWorld < 0 ||
+    (status !== "found" && rawRecords.length > 0) ||
+    (status === "found" && rawRecords.length === 0) ||
+    (status === "found" && worldIdentity !== "unconfirmed") ||
+    (status === "found" && applicability !== "same_profile") ||
+    (status === "world_unknown" && anchor.value !== "") ||
+    (status === "world_unknown" && applicability !== "unknown") ||
+    (status === "world_unknown" && worldIdentity !== "unknown") ||
+    (status === "world_unknown" && worldReason !== "current_profile_unnamed") ||
+    (worldIdentity === "unconfirmed" && worldReason !== "profile_is_not_a_save_key") ||
+    (worldIdentity === "unconfirmed" && applicability !== "same_profile")
+  ) {
+    return null;
+  }
+  return {
+    retrieverVersion: "place-history-v1",
+    status,
+    freshness: "historical",
+    currentWorldApplicability: applicability,
+    worldIdentity,
+    worldIdentityReason: worldReason,
+    anchor,
+    scanLimit: bounds.scanLimit,
+    recordLimit: bounds.recordLimit,
+    recordsOmittedWithinScan: bounds.recordsOmittedWithinScan,
+    recordsFromOtherWorlds,
+    recordsWithoutWorld,
+    skippedUnreadable: bounds.skippedUnreadable,
+    records,
+  };
+}
+
 export type MemoryDecode =
   | { readonly ok: true; readonly memory: MemoryInfo }
   | { readonly ok: false; readonly issues: readonly string[] };
 
 /**
- * The memory read `gateway/memory_read.py::memory_read` answers: both packets decoded whole or
- * not at all, each keeping its own status, reading rule and omission counts. There is NO
- * `csrfToken` in the model — the read has no write partner — so none is kept even if a byte
- * carries one. An empty ledger is a `not_retrieved` packet with no rows, which the panel
+ * The memory read `gateway/memory_read.py::memory_read` answers: every carried packet decoded
+ * whole or not at all, each keeping its own status, reading rule and omission counts. There
+ * is NO `csrfToken` in the model — the read has no write partner — so none is kept even if a
+ * byte carries one. An empty ledger is a `not_retrieved` packet with no rows, which the panel
  * renders as "no record yet", never as "the Kin remembers nothing".
+ *
+ * `places` is optional: current Gateway bytes always carry it, but a byte written before the
+ * member existed omits the key, and that must render as a named gap rather than fail-close
+ * commitments and beliefs. Only absence is tolerated; a present-but-malformed packet fails
+ * like every other one.
  */
 export function decodeMemoryPayload(raw: unknown): MemoryDecode {
   const rec = asRecord(raw);
@@ -1933,10 +2262,27 @@ export function decodeMemoryPayload(raw: unknown): MemoryDecode {
   if (staleAfterMs === null) issues.push("$.staleAfterMs: 缺失或非数值");
   const commitments = parseCommitmentPacket(rec.commitments, "$.commitments", issues);
   const beliefs = parseBeliefPacket(rec.beliefs, "$.beliefs", issues);
-  if (issues.length > 0 || observedAt === null || staleAfterMs === null || commitments === null || beliefs === null) {
+  const placesPacket = "places" in rec ? parsePlacePacket(rec.places, "$.places", issues) : null;
+  const placesField: Field<PlaceMemory> | null =
+    "places" in rec
+      ? placesPacket === null
+        ? null
+        : filled(placesPacket)
+      : gapField<PlaceMemory>("not_wired", PLACES_ABSENT_GAP);
+  if (
+    issues.length > 0 ||
+    observedAt === null ||
+    staleAfterMs === null ||
+    commitments === null ||
+    beliefs === null ||
+    placesField === null
+  ) {
     return { ok: false, issues };
   }
-  return { ok: true, memory: { commitments, beliefs, observedAt, staleAfterMs } };
+  return {
+    ok: true,
+    memory: { commitments, beliefs, places: placesField, observedAt, staleAfterMs },
+  };
 }
 
 function classifyStatus(status: number, url: string): ReadFailure {

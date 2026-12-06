@@ -127,7 +127,7 @@ export function MindMemoryPanel({
   return (
     <Panel
       title="心智 · 记忆来源"
-      note="只报两包记忆的状态与条数；完整内容在记忆页。两者都是 Core 写下的历史记录，不是当前世界事实。"
+      note="只报承诺与人物结论两包的状态与条数；完整内容（含地点）在记忆页。这些都是 Core 写下的历史记录，不是当前世界事实。"
       testId="panel-mind-memory"
     >
       {isLoading && memory === null ? (
@@ -163,7 +163,7 @@ export function MindMemoryPanel({
           ) : null}
 
           <p className={styles.note} data-testid="mind-memory-note">
-            完整内容在「记忆 · 承诺与信念」页；这些是历史记录，不是当前事实，也不是动作许可。
+            完整内容在「记忆 · 承诺、信念与地点」页；这些是历史记录，不是当前事实，也不是动作许可。
           </p>
           <p className={styles.freshness}>
             {memoryIsStale(memory.observedAt, memory.staleAfterMs, nowMs)
