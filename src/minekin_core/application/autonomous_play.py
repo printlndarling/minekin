@@ -82,6 +82,19 @@ STEP_BUDGET_SPENT: Final = "STEP_BUDGET_SPENT"
 #: stopped answering has to be filed under the reason a reader already knows.
 CONTROL_CHANNEL_LOST: Final = "CONTROL_CHANNEL_LOST"
 
+#: The word a run ends with when the operator asked to resume and the pause could not be
+#: lifted: no live session, a changed world, no newer reading, or no authorisation left.
+PAUSE_NOT_RESUMABLE: Final = "PAUSE_NOT_RESUMABLE"
+
+#: Where a pause took effect. Between steps nothing was in flight; a discarded decision was
+#: already asked of the model and is dropped rather than executed.
+PAUSE_BETWEEN_STEPS: Final = "BETWEEN_STEPS"
+PAUSE_DECISION_DISCARDED: Final = "DECISION_DISCARDED"
+
+#: How often a parked turn asks whether the session is still there. The same question the
+#: stop watcher asks, and the answer has to arrive before the runtime can wind down.
+PAUSE_POLL_S: Final = 0.2
+
 
 class ObservationSource(Protocol):
     """The readings as the loop needs them: the newest one, or nothing yet.
@@ -100,6 +113,45 @@ class ObservationSource(Protocol):
     async def wait_until(
         self, predicate: Callable[[WorldObservationValue], bool], *, timeout_s: float
     ) -> WorldObservationValue | None: ...
+
+
+#: The two states a managed job reports a pause in, since a pause is not a session state.
+PAUSE_STATE_PAUSED: Final = "paused"
+PAUSE_STATE_RUNNING: Final = "running"
+
+
+class PauseControl(Protocol):
+    """The operator's pause as one turn of the loop sees it.
+
+    The loop owns the boundary: it is the only side that knows a step has ended. The
+    control owns what follows from it — releasing the keys, the ledger rows, and the
+    authorisation a resume needs — because a loop that could grant itself a lease would be
+    a second door around the arbiter.
+    """
+
+    @property
+    def requested(self) -> bool: ...
+
+    async def apply_pause(
+        self, *, boundary: str, steps_completed: int, discarded_skill: str
+    ) -> None: ...
+
+    async def apply_resume(
+        self, reading: WorldObservationValue | None
+    ) -> tuple[ActionAuthority | None, str]: ...
+
+
+class ActionPauseControl(Protocol):
+    """The managed job's side of one run's pause: what was asked, and what the run did."""
+
+    @property
+    def requested(self) -> bool: ...
+
+    def acknowledge(
+        self, *, state: str, remaining_authorization_ms: int, reason: str = ""
+    ) -> None: ...
+
+    def finished(self, *, reason: str = "") -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +299,81 @@ def _session_ending(skills: WorldSkills) -> tuple[str, str] | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _PauseOutcome:
+    """What a park ended with: the resumed authorisation, the session's ending, or a refusal."""
+
+    authority: ActionAuthority | None = None
+    ending: tuple[str, str] | None = None
+    refusal: str = ""
+
+
+async def _pause_at_boundary(
+    *,
+    pause: PauseControl,
+    skills: WorldSkills,
+    observations: ObservationSource,
+    timeout_ns: int,
+    boundary: str,
+    steps_completed: int,
+    discarded_skill: str,
+) -> _PauseOutcome:
+    """Apply the pause, park until the operator lifts it, then take a fresh authorisation.
+
+    The park watches three things, because it is the only task left running inside the
+    turn: the session ending (a stop or a gone client), the operator's resume, and the
+    world readings. The readings matter because the runtime lets an answer finish before
+    it winds down: a pause that never noticed a channel that went would park the turn
+    until the client happened to exit. One step's confirmation window without a newer
+    reading is the same "no fresh observation" the unpaused loop already names, so the
+    turn ends with a reason a reader knows rather than waiting on a world that stopped
+    speaking.
+
+    A resume is checked against the paused generation and must be taken on a newer
+    reading than the one the pause applied on, so the model decides on the world as it is
+    now, not on what it saw before the freeze.
+    """
+
+    latest = observations.latest
+    paused_ref = "" if latest is None else observation_ref(latest)
+    try:
+        await pause.apply_pause(
+            boundary=boundary,
+            steps_completed=steps_completed,
+            discarded_skill=discarded_skill,
+        )
+    except (OSError, RuntimeError) as error:
+        return _PauseOutcome(ending=(CONTROL_CHANNEL_LOST, type(error).__name__))
+    quiet_limit = max(1, int((timeout_ns / 1_000_000_000) / PAUSE_POLL_S))
+    quiet_polls = 0
+    last_seen = paused_ref
+    while pause.requested:
+        ending = _session_ending(skills)
+        if ending is not None:
+            return _PauseOutcome(ending=ending)
+        fresh = await observations.wait_until(
+            lambda value, seen=last_seen: observation_ref(value) != seen,
+            timeout_s=PAUSE_POLL_S,
+        )
+        if fresh is None:
+            quiet_polls += 1
+            if quiet_polls >= quiet_limit:
+                return _PauseOutcome(ending=(NO_FRESH_OBSERVATION, "WHILE_PAUSED"))
+        else:
+            quiet_polls = 0
+            last_seen = observation_ref(fresh)
+    resumed_on = await observations.wait_until(
+        lambda value: observation_ref(value) != paused_ref,
+        timeout_s=timeout_ns / 1_000_000_000,
+    )
+    if resumed_on is None:
+        return _PauseOutcome(refusal=NO_FRESH_OBSERVATION)
+    authority, refusal = await pause.apply_resume(resumed_on)
+    if authority is None:
+        return _PauseOutcome(refusal=refusal or PAUSE_NOT_RESUMABLE)
+    return _PauseOutcome(authority=authority)
+
+
 async def run_autonomous_loop(
     *,
     mind: PlayerMind,
@@ -256,6 +383,7 @@ async def run_autonomous_loop(
     step_budget: int = DEFAULT_STEP_BUDGET,
     timeout_ns: int = DEFAULT_STEP_TIMEOUT_NS,
     on_step: Callable[[AutonomousStep], Awaitable[None]] | None = None,
+    pause: PauseControl | None = None,
 ) -> AutonomousRun:
     """Play one turn of the loop: keep asking until the world or the mind says stop.
 
@@ -265,14 +393,44 @@ async def run_autonomous_loop(
     `mind.record_result` is given the newest reading rather than the one the intent was built on
     — the direction closes on what the bag looks like now, which is the only place §4 allows it
     to close.
+
+    `pause` is the operator's control, when one exists. It is consulted only at the two
+    boundaries a step has: before anything is asked, and after the model has answered. The
+    step in flight finishes, and a decision that arrives while the pause is being applied is
+    dropped rather than executed — a pause between actions does not become one more action.
     """
 
     steps: list[AutonomousStep] = []
     stop_reason = STEP_BUDGET_SPENT
     stop_detail = ""
     asked_on = ""
-    for _ in range(step_budget):
+    spent = 0
+    while spent < step_budget:
         stop_reason = STEP_BUDGET_SPENT
+        if pause is not None and pause.requested:
+            parked = await _pause_at_boundary(
+                pause=pause,
+                skills=skills,
+                observations=observations,
+                timeout_ns=timeout_ns,
+                boundary=PAUSE_BETWEEN_STEPS,
+                steps_completed=len(steps),
+                discarded_skill="",
+            )
+            if parked.ending is not None:
+                mind.observe(observations.latest)
+                stop_reason, stop_detail = parked.ending
+                break
+            if parked.authority is None:
+                mind.observe(observations.latest)
+                stop_reason = PAUSE_NOT_RESUMABLE
+                stop_detail = parked.refusal
+                break
+            authority = parked.authority
+            # Frozen time is not spent on play: the budget stands for steps the Kin may
+            # take, and this iteration took none.
+            continue
+        spent += 1
         ending = _session_ending(skills)
         if ending is not None:
             mind.observe(observations.latest)
@@ -321,6 +479,32 @@ async def run_autonomous_loop(
             mind.observe(observations.latest)
             stop_reason, stop_detail = ending
             break
+        if pause is not None and pause.requested:
+            # The answer was bought against a world the operator has since frozen. It is
+            # dropped rather than executed, and the step it would have been is returned to
+            # the budget: the model call happened, and it is already counted as usage, but
+            # no action did. A hold answer takes the same road — the operator asked for
+            # nothing to happen, and the loop is parked before it can report a decision.
+            mind.observe(observations.latest)
+            parked = await _pause_at_boundary(
+                pause=pause,
+                skills=skills,
+                observations=observations,
+                timeout_ns=timeout_ns,
+                boundary=PAUSE_DECISION_DISCARDED,
+                steps_completed=len(steps),
+                discarded_skill=intent.skill,
+            )
+            if parked.ending is not None:
+                stop_reason, stop_detail = parked.ending
+                break
+            if parked.authority is None:
+                stop_reason = PAUSE_NOT_RESUMABLE
+                stop_detail = parked.refusal
+                break
+            authority = parked.authority
+            spent -= 1
+            continue
         if intent.kind is not MindDecisionKind.INTENT:
             current = observations.latest
             mind.observe(current)

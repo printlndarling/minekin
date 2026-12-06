@@ -47,6 +47,7 @@ from minekin_core.adapters.bridge.ipc import (
     OPEN_LAN_TYPE,
     RELEASE_ALL_INPUTS_TYPE,
     USE_INPUT_TYPE,
+    WORLD_OBSERVATION_TYPE,
     BridgeIpcHost,
     BridgeSession,
     monotonic_ns,
@@ -68,6 +69,7 @@ from minekin_core.adapters.sqlite.connection import connect_reader
 from minekin_core.adapters.sqlite.identity_store import read_identity_root
 from minekin_core.adapters.sqlite.session_log import (
     AUTH_POLICY_FROZEN,
+    AUTONOMOUS_RUN_HALTED,
     CLIENT_EXITED,
     HELLO_ACCEPTED,
     INPUT_LEASE_GRANTED,
@@ -79,9 +81,17 @@ from minekin_core.adapters.sqlite.session_log import (
     RESOURCE_PACK_POLICY_APPLIED,
     SESSION_IDENTITY_COMPARED,
     SESSION_INTERRUPTED,
+    SESSION_PAUSED,
+    SESSION_RESUMED,
     SESSION_STATE_TRANSITIONED,
 )
 from minekin_core.application.action_outcomes import ActionOutcomeRegistry
+from minekin_core.application.autonomous_play import (
+    PAUSE_STATE_PAUSED,
+    PAUSE_STATE_RUNNING,
+    AutonomousAsk,
+)
+from minekin_core.application.player_mind import SKILL_OFFER
 from minekin_core.application.ports.clock import FakeClock
 from minekin_core.application.skill_plan import SkillPlan
 from minekin_core.application.world_skills import SkillCall
@@ -1864,6 +1874,36 @@ class _Held:
     control_writer: asyncio.StreamWriter
     event_writer: asyncio.StreamWriter
     database: Path
+    bridge: BridgeSession
+    sequence: int = 0
+
+    async def observe(self, *, game_tick: int) -> None:
+        """One recurring reading, as the Bridge sends them after the handshake."""
+
+        self.sequence += 1
+        message = observation_pb2.WorldObservation(
+            generation=self.bridge.generation,
+            game_tick=game_tick,
+            self=observation_pb2.SelfState(
+                health=20.0, max_health=20.0, food=20, saturation=5.0, alive=True
+            ),
+            inventory=observation_pb2.InventorySummary(
+                revision=game_tick,
+                stacks=[
+                    observation_pb2.InventoryStack(slot=0, item_id="minecraft:oak_log", count=3)
+                ],
+            ),
+        )
+        await write_frame(
+            self.event_writer,
+            envelope(
+                self.bridge,
+                WORLD_OBSERVATION_TYPE,
+                envelope_pb2.CHANNEL_EVENT,
+                self.sequence,
+                message.SerializeToString(deterministic=True),
+            ),
+        )
 
 
 async def _run_holding_the_input(root: Path, *, hold_forward: float | None = 30.0) -> _Held:
@@ -1955,6 +1995,8 @@ async def _run_holding_the_input(root: Path, *, hold_forward: float | None = 30.
         control_writer=control_writer,
         event_writer=event_writer,
         database=database,
+        bridge=bridge,
+        sequence=len(CONNECTED_PHASES) + 1,
     )
 
 
@@ -2064,6 +2106,8 @@ async def _run_with_a_parked_turn(root: Path) -> _Held:
         control_writer=control_writer,
         event_writer=event_writer,
         database=database,
+        bridge=bridge,
+        sequence=len(CONNECTED_PHASES) + 1,
     )
 
 
@@ -2688,3 +2732,228 @@ def test_a_release_the_channel_refuses_leaves_no_answer(tmp_path: Path, monkeypa
     # on purpose: whether those keys are still down is exactly the question the
     # next start's reconciliation has to answer.
     assert ("INPUT_LEASE", "pending") in _outbox_rows(root / "kin" / "kin-01" / "kin.sqlite3")
+
+
+class _OperatorPause:
+    """The managed job's pause as the run sees it: asked, acknowledged, lifted.
+
+    The production object is `gateway.session_jobs._JobPause`; this one carries the same
+    protocol and no job file, so the test reads the run's use of it rather than the
+    Gateway's publication of it.
+    """
+
+    def __init__(self) -> None:
+        # Asked before the session is playable on purpose: the lane that matters is the
+        # one a pause requested while nothing is running yet must still reach.
+        self._requested = True
+        self.states: list[tuple[str, int]] = []
+
+    @property
+    def requested(self) -> bool:
+        return self._requested
+
+    def acknowledge(self, *, state: str, remaining_authorization_ms: int, reason: str = "") -> None:
+        self.states.append((state, remaining_authorization_ms))
+
+    def finished(self, *, reason: str = "") -> None:
+        self._requested = False
+
+    def resume(self) -> None:
+        self._requested = False
+
+
+async def _run_autonomous_session(root: Path, pause: _OperatorPause) -> _Held:
+    """Walk a managed autonomous session to playable and let its first turn start."""
+
+    process = LiveProcess()
+    path = descriptor_path(root)
+    supervisor = live_supervisor(process, path, [])
+    running = asyncio.create_task(
+        start_and_supervise(
+            root=root,
+            profile=PROFILE,
+            java_executable=JAVA,
+            session_id=SESSION_ID,
+            generation=GENERATION,
+            supervisor_factory=lambda _logs: supervisor,
+            handshake_timeout=5.0,
+            exit_poll_s=0.01,
+            server_profile=SERVER_PROFILE,
+            autonomous=AutonomousAsk(skills=SKILL_OFFER, step_budget=1, step_seconds=20.0),
+            action_pause=pause,
+            # An empty environment is the mind with no provider: the turn after a resume
+            # ends at once on its own named stop, rather than driving a fake Bridge that
+            # would never confirm a step.
+            model_environment={},
+            skill_step_seconds=5.0,
+        )
+    )
+    await _wait_until(path.is_file)
+    descriptor = session_pb2.BridgeBootstrapDescriptor.FromString(path.read_bytes())
+    bridge = BridgeSession(
+        kin_id=descriptor.kin_id,
+        session_id=descriptor.session_id,
+        generation=descriptor.generation,
+        client_instance_id=descriptor.client_instance_id,
+        bundle_digest=descriptor.bundle_digest,
+        bridge_digest=descriptor.bridge_digest,
+        minecraft_version="1.21.4",
+        fabric_loader_version="0.16.9",
+        launch_nonce=descriptor.launch_nonce,
+        session_key=descriptor.session_key,
+        # The offer an autonomous run needs is the 1.20.1 set; the fabricated profile's
+        # 1.21.4 baseline cannot drive a step, and the test pins both halves the way
+        # `_run_with_a_parked_turn` does.
+        capabilities=session_capabilities(MINECRAFT_1201_VERSION),
+    )
+    control_reader, control_writer = await connect(descriptor, envelope_pb2.CHANNEL_CONTROL)
+    _event_reader, event_writer = await connect(descriptor, envelope_pb2.CHANNEL_EVENT)
+    await write_frame(
+        control_writer,
+        envelope(
+            bridge,
+            BRIDGE_HELLO_TYPE,
+            envelope_pb2.CHANNEL_CONTROL,
+            1,
+            hello(bridge).SerializeToString(deterministic=True),
+        ),
+    )
+    await asyncio.wait_for(read_frame(control_reader), 5)
+    connect_frame = await _wait_for_control_message(control_reader, CONNECT_WORLD_TYPE)
+    command = control_pb2.ConnectWorld.FromString(connect_frame.payload)
+    for sequence, phase in enumerate(CONNECTED_PHASES, start=1):
+        await write_frame(
+            event_writer,
+            envelope(
+                bridge,
+                CONNECTION_LIFECYCLE_TYPE,
+                envelope_pb2.CHANNEL_EVENT,
+                sequence,
+                _lifecycle(bridge, command, phase).SerializeToString(deterministic=True),
+            ),
+        )
+    await write_frame(
+        event_writer,
+        envelope(
+            bridge,
+            INITIAL_OBSERVATION_TYPE,
+            envelope_pb2.CHANNEL_EVENT,
+            len(CONNECTED_PHASES) + 1,
+            first_snapshot(
+                generation=bridge.generation, material=_material(root)
+            ).SerializeToString(deterministic=True),
+        ),
+    )
+    await _wait_until(
+        lambda: any(
+            row[0] == PLAYABLE_ESTABLISHED
+            for row in _ledger_rows(root / "kin" / "kin-01" / "kin.sqlite3")
+        )
+    )
+    return _Held(
+        process=process,
+        running=running,
+        control_reader=control_reader,
+        control_writer=control_writer,
+        event_writer=event_writer,
+        database=root / "kin" / "kin-01" / "kin.sqlite3",
+        bridge=bridge,
+        sequence=len(CONNECTED_PHASES) + 1,
+    )
+
+
+def test_a_pause_takes_the_lease_back_and_a_resume_returns_its_remaining_time(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """The pause contract over a live channel, not only at the loop's seam.
+
+    The run is real: the same `start_and_supervise` a managed job calls, a fake Bridge on
+    the other end of the same sockets, and the ledger the product writes. What is under
+    test is the one thing the loop's own tests cannot see — that the lease is withdrawn
+    with a release the Bridge actually receives, that the remaining authorisation is
+    remembered and handed back as a new lease on the same generation, and that neither
+    side of the pause spends a step of the operator's budget.
+    """
+
+    root = ready_data_root(tmp_path, monkeypatch)
+    pause = _OperatorPause()
+
+    # The Core half of the same 1.20.1 capability claim the fake Bridge makes above.
+    def capabilities_for(_version: str) -> frozenset[str]:
+        return session_capabilities(MINECRAFT_1201_VERSION)
+
+    monkeypatch.setattr(bootstrap_module, "session_capabilities", capabilities_for)
+
+    async def scenario() -> tuple[SessionRun, list[tuple[str, dict[str, Any]]], str]:
+        held = await _run_autonomous_session(root, pause)
+        database = held.database
+        await _wait_until(
+            lambda: any(kind == SESSION_PAUSED for kind, _source, _trust in _ledger_rows(database)),
+            what="the pause the turn applied",
+            timeout=10.0,
+        )
+        release = await _wait_for_control_message(held.control_reader, RELEASE_ALL_INPUTS_TYPE)
+        reason = control_pb2.ReleaseAllInputs.FromString(release.payload).reason_code
+        # The world speaks after the freeze; only then may the operator resume.
+        await held.observe(game_tick=101)
+        pause.resume()
+        await _wait_until(
+            lambda: any(
+                kind == SESSION_RESUMED for kind, _source, _trust in _ledger_rows(database)
+            ),
+            what="the resume the turn applied",
+            timeout=10.0,
+        )
+        await _wait_until(
+            lambda: any(
+                kind == AUTONOMOUS_RUN_HALTED for kind, _source, _trust in _ledger_rows(database)
+            ),
+            what="the turn's own ending",
+            timeout=10.0,
+        )
+        held.process.exited = True
+        _launch, run = await asyncio.wait_for(held.running, 10)
+        await close_writers(held.control_writer, held.event_writer)
+        return run, _ledger_facts(held.database), reason
+
+    run, facts, release_reason = asyncio.run(scenario())
+
+    assert run.outcome is SessionOutcome.CLIENT_EXITED
+    # The pause's release went out over the still-open channel, for the operator's reason.
+    assert release_reason == "EXPLICIT"
+
+    paused = [payload for kind, payload in facts if kind == SESSION_PAUSED]
+    resumed = [payload for kind, payload in facts if kind == SESSION_RESUMED]
+    granted = [payload for kind, payload in facts if kind == INPUT_LEASE_GRANTED]
+    halted = [payload for kind, payload in facts if kind == AUTONOMOUS_RUN_HALTED]
+
+    assert len(paused) == 1
+    assert paused[0]["boundary"] == "BETWEEN_STEPS"
+    assert paused[0]["steps_completed"] == 0
+    assert paused[0]["discarded_skill"] == ""
+    assert 0 < paused[0]["remaining_authorization_ms"] <= 20_000
+    assert paused[0]["released_lease_id"]
+
+    assert len(resumed) == 1
+    # The authorisation came back as a new lease: new id, new deadline, same generation.
+    assert resumed[0]["lease_id"] != paused[0]["released_lease_id"]
+    assert resumed[0]["deadline_monotonic_ns"] > 0
+    # Both leases have the grant rows the run acted under; the pause is not a ghost lease.
+    assert any(row["lease_id"] == paused[0]["released_lease_id"] for row in granted)
+    assert any(row["lease_id"] == resumed[0]["lease_id"] for row in granted)
+
+    # The pause was applied before the mind was asked anything, and the turn ended on its
+    # own named stop rather than on a pause that never lifted.
+    assert len(halted) == 1
+    assert halted[0]["steps"] == 0
+
+    # The pause's release and the wind-down's: the resumed lease was given back too.
+    assert [payload["reason"] for kind, payload in facts if kind == INPUT_RELEASED] == [
+        "EXPLICIT",
+        "EXPLICIT",
+    ]
+
+    assert [state for state, _remaining in pause.states] == [
+        PAUSE_STATE_PAUSED,
+        PAUSE_STATE_RUNNING,
+    ]

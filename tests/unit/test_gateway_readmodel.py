@@ -70,6 +70,8 @@ from minekin_core.adapters.sqlite.session_log import (
     SESSION_EVENT_TYPES,
     SESSION_IDENTITY_COMPARED,
     SESSION_INTERRUPTED,
+    SESSION_PAUSED,
+    SESSION_RESUMED,
     SKILL_STEP_RECORDED,
 )
 from minekin_core.application.ports.clock import FakeClock
@@ -647,6 +649,9 @@ def test_every_ledger_event_type_has_a_timeline_reading() -> None:
     assert TIMELINE_READING[PROCESS_FAILED] == ("fault", "rejected")
     assert TIMELINE_READING[INPUT_RELEASED] == ("input", "released")
     assert TIMELINE_READING[AUTONOMOUS_RUN_HALTED] == ("decision", "applied")
+    # A pause and a resume are control facts read as session rows, not new states.
+    assert TIMELINE_READING[SESSION_PAUSED] == ("session", "applied")
+    assert TIMELINE_READING[SESSION_RESUMED] == ("session", "applied")
 
 
 def test_the_commitment_rows_read_as_the_minds_own_verdicts(tmp_path: Path) -> None:

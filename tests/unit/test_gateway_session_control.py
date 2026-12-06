@@ -1,12 +1,13 @@
-"""The third authorized Dashboard write, and the first control verb: stopping a session.
+"""The authorized Dashboard control writes: stopping, pausing and resuming a session.
 
 The point of these tests is the *boundary*, not the happy path. Stop is offered because Core's
-`stop_session` already performs it safely and only ends activity; it is the one control verb this
-surface exposes, and `start`/`pause`/`resume`/`move` stay absent from the route table. The tests
-prove the read mirrors the write's own predicate (an idle Kin is not stoppable), that the same
-source/auth layering the settings writes use guards the POST, and — the architectural claim — that
-this layer never terminates a process itself: it delegates to `stop_session`, and a refused stop
-reaches Core not at all.
+`stop_session` already performs it safely and only ends activity; pause and resume are offered
+only for the autonomous job the Gateway itself started, and never for a session this process
+merely observes. The tests prove the read mirrors each write's own predicate (an idle Kin is not
+stoppable, a job this process does not own is not pausable), that the same source/auth layering
+the settings writes use guards every POST, and — the architectural claim — that this layer never
+terminates a process or grants an authorisation itself: stop delegates to `stop_session`, and a
+refused stop reaches Core not at all.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -27,10 +28,13 @@ from gateway.server import GatewayServer, ReadRequestHandler, ReadService
 from gateway.session_control import (
     SCHEMA,
     SESSION_PATH,
+    SESSION_PAUSE_PATH,
+    SESSION_RESUME_PATH,
     SESSION_STOP_PATH,
     session_read,
     stop_from_request,
 )
+from gateway.session_jobs import SessionJobs
 from gateway_support import joined_run
 from minekin_core.application.ports.clock import FakeClock
 from minekin_core.cli.status import ObservedState
@@ -303,3 +307,143 @@ def test_a_live_stop_delegates_to_core_and_returns_its_report(
     assert result["state"] == "running"
     assert result["report"] == {"status": "stopped", "kin_id": "kin-01"}
     assert seen["kin_selector"] is None
+
+
+# --------------------------------------------------------------------------------------
+# Pause and resume: offered only for the managed job, and only in the state it reports
+# --------------------------------------------------------------------------------------
+
+
+class _JobsWithPause:
+    """The managed-job surface as the server composes it, with a pause state a test sets.
+
+    `SessionJobs` builds its pause object when a real job starts; what this module reads
+    is only `read` and `pause_document`, so the states can be driven directly here.
+    """
+
+    def __init__(self, document: dict[str, Any], *, accepted: bool = True) -> None:
+        self.document = dict(document)
+        self.accepted = accepted
+        phase = "paused" if self.document["state"] == "paused" else "supervising"
+        self._record = {"job": {"phase": phase, "autonomousSteps": 1}}
+
+    def read(self) -> dict[str, Any]:
+        return self._record
+
+    def pause_document(self) -> dict[str, Any]:
+        return dict(self.document)
+
+    def request_pause(self) -> bool:
+        if self.accepted and self.document["state"] == "running":
+            self.document["state"] = "pausing"
+        return self.accepted
+
+    def request_resume(self) -> bool:
+        if self.accepted and self.document["state"] == "paused":
+            self.document["state"] = "resuming"
+        return self.accepted
+
+
+def _pause_document(state: str, reason: str = "") -> dict[str, Any]:
+    return {"state": state, "reason": reason, "requestedAt": "", "appliedAt": ""}
+
+
+def test_a_pause_without_the_csrf_token_is_refused(
+    base_url: tuple[str, ReadService, Path],
+) -> None:
+    url, service, _root = base_url
+    headers = _headers(url, service)
+    del headers[CSRF_HEADER]
+
+    status, result = post(url + SESSION_PAUSE_PATH, body={"confirm": True}, headers=headers)
+
+    assert status == 401
+    assert result["error"] == "missing_or_bad_csrf_token"
+
+
+@pytest.mark.parametrize(
+    ("path", "error", "message"),
+    [
+        (SESSION_PAUSE_PATH, "session_pause_unavailable", "NO_MANAGED_SESSION"),
+        (SESSION_RESUME_PATH, "session_not_paused", "NO_MANAGED_SESSION"),
+    ],
+)
+def test_pausing_outside_a_managed_job_is_a_named_conflict(
+    base_url: tuple[str, ReadService, Path], path: str, error: str, message: str
+) -> None:
+    url, service, _root = base_url
+
+    status, result = post(url + path, body={"confirm": True}, headers=_headers(url, service))
+
+    assert status == 409
+    assert result["schemaVersion"] == SCHEMA
+    assert result["error"] == error
+    assert result["message"] == message
+
+
+@pytest.mark.parametrize(
+    ("body", "needle"),
+    [
+        ({}, "explicit confirmation"),
+        ({"confirm": False}, "explicit confirmation"),
+        ({"confirm": True, "extra": 1}, "unexpected field(s)"),
+    ],
+)
+@pytest.mark.parametrize("path", [SESSION_PAUSE_PATH, SESSION_RESUME_PATH])
+def test_an_implicit_pause_or_resume_is_refused_before_the_job_is_touched(
+    base_url: tuple[str, ReadService, Path],
+    path: str,
+    body: dict[str, Any],
+    needle: str,
+) -> None:
+    url, service, _root = base_url
+
+    status, result = post(url + path, body=body, headers=_headers(url, service))
+
+    assert status == 400
+    assert result["error"] == "invalid_request"
+    assert needle in result["message"]
+
+
+def test_the_session_read_offers_the_pause_verb_the_managed_job_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The served verbs follow the job's own state, not the observed session state.
+
+    An idle Kin whose Gateway owns a supervising job is still stoppable, and the pause
+    that job can carry is offered; once the job reports paused, the verb flips to resume.
+    """
+
+    monkeypatch.setattr("gateway.session_control.read_status", _fake_status(ObservedState.IDLE))
+    service = _service(tmp_path)
+
+    service.jobs = cast(SessionJobs, _JobsWithPause(_pause_document("running")))
+    running = service.session()
+    assert "pause" in running["availableControls"]
+    assert "resume" not in running["availableControls"]
+    assert running["unavailableControls"]["resume"] == "this session is not paused"
+    assert running["stopAllowed"] is True
+
+    service.jobs = cast(SessionJobs, _JobsWithPause(_pause_document("paused")))
+    paused = service.session()
+    assert "resume" in paused["availableControls"]
+    assert "pause" not in paused["availableControls"]
+    assert paused["unavailableControls"]["pause"] == "this session is already paused"
+    assert paused["pause"]["state"] == "paused"
+
+
+def test_pause_and_resume_requests_answer_with_the_state_the_job_reports(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    service.jobs = cast(SessionJobs, _JobsWithPause(_pause_document("running")))
+
+    status, pausing = service.pause({"confirm": True})
+
+    assert status == 202
+    assert pausing["schemaVersion"] == SCHEMA
+    assert pausing["pause"]["state"] == "pausing"
+
+    service.jobs = cast(SessionJobs, _JobsWithPause(_pause_document("paused")))
+    status, resuming = service.resume({"confirm": True})
+
+    assert status == 202
+    assert resuming["pause"]["state"] == "resuming"

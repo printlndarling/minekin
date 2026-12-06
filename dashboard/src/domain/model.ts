@@ -377,18 +377,33 @@ export interface ServerProbeResult {
  * reads it is a flat document decoded whole or not at all — a mismatch is a `contract_mismatch`,
  * never a partial fill — and `csrfToken` stays beside the model rather than inside it.
  *
- * `stopAllowed` mirrors the write's own predicate (a session that is not idle), so the panel
- * enables 停止 for the same reason the server would act, not a poll that raced a launch.
- * `availableControls` is the verbs the composed surface offers today (`stop` plus the managed
- * `start` `gateway/session_jobs.py` supervises); `unavailableControls` carries a name-and-reason
- * pair per verb the state machine cannot yet honor (pause/resume), so the boundary is rendered
- * rather than faked with a button a later POST would refuse.
+ * `stopAllowed` mirrors the write's own predicate (a session that is not idle, or a managed job
+ * that is still active), so the panel enables 停止 for the same reason the server would act, not a
+ * poll that raced a launch. `availableControls` is the verbs the composed surface offers today
+ * (`stop`, the managed `start`, and `pause`/`resume` when the managed job reports that state);
+ * `unavailableControls` carries a name-and-reason pair per verb the surface cannot carry out, so
+ * the boundary is rendered rather than faked with a button a later POST would refuse.
  */
 export const SESSION_SCHEMA_VERSION = "kin-dashboard-session/1.0.0";
 
 export interface UnavailableControl {
   readonly verb: string;
   readonly reason: string;
+}
+
+/**
+ * The states a managed job's pause can be in. `running` and `paused` are the two settled states;
+ * `pausing` and `resuming` are the waits between the request and the boundary the turn reaches;
+ * `unavailable` always carries the server's own reason. A pause is a control fact, not a session
+ * state, so the observed `state` above never grows a `paused` member.
+ */
+export type SessionPauseState = "running" | "pausing" | "paused" | "resuming" | "unavailable";
+
+export interface SessionPauseInfo {
+  readonly state: SessionPauseState;
+  readonly reason: string;
+  readonly requestedAt: string;
+  readonly appliedAt: string;
 }
 
 export interface SessionControlInfo {
@@ -398,6 +413,11 @@ export interface SessionControlInfo {
   readonly unavailableControls: readonly UnavailableControl[];
   readonly observedAt: string;
   readonly staleAfterMs: number;
+  /**
+   * The managed job's pause, or `null` when the Gateway did not report one. `null` is an older
+   * Gateway, not "running": the panel says so rather than guessing a state the wire never carried.
+   */
+  readonly pause: SessionPauseInfo | null;
 }
 
 /**
@@ -454,6 +474,22 @@ export interface StopResult {
   readonly state: KinRuntimeState;
   readonly report: StopReport;
   readonly jobCancelRequested?: boolean;
+}
+
+/**
+ * A pause and a resume require the same explicit confirmation stop does. The servo accepts only
+ * `{"confirm": true}`; the panel sets it from a deliberate button, never on a poll.
+ */
+export interface PauseRequest {
+  readonly confirm: true;
+}
+export interface ResumeRequest {
+  readonly confirm: true;
+}
+
+/** The accepted answer to either request: the state the job reported right after the write. */
+export interface PauseResult {
+  readonly pause: SessionPauseInfo;
 }
 
 export interface SessionStartRequest {

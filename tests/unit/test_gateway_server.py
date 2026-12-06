@@ -42,7 +42,12 @@ from gateway.server import (
     main,
 )
 from gateway.server_config import SERVER_PROBE_PATH, SERVER_SAVE_PATH
-from gateway.session_control import SESSION_PATH, SESSION_STOP_PATH
+from gateway.session_control import (
+    SESSION_PATH,
+    SESSION_PAUSE_PATH,
+    SESSION_RESUME_PATH,
+    SESSION_STOP_PATH,
+)
 from gateway.session_jobs import START_PATH
 from gateway_support import joined_run
 from minekin_core.application.ports.clock import FakeClock
@@ -197,14 +202,14 @@ def test_responses_are_json_with_a_declared_charset(base_url: str) -> None:
         assert int(response.headers["Content-Length"]) > 0
 
 
-def test_the_route_table_lists_the_reads_and_the_three_writes(
+def test_the_route_table_lists_the_reads_and_the_sanctioned_writes(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The recalculation contract §5.2 asks for, widened for the two settings writes plus stop.
+    """The recalculation contract §5.2 asks for, widened for the settings and session writes.
 
-    The three frozen reads stay GET-only; the table gains exactly three POSTs — the identity
-    rename, the operator-config save, and stopping a session — and no start/pause/resume/move
-    verb creeps in under those exceptions.
+    The three frozen reads stay GET-only. The POSTs are the identity rename, the
+    operator-config save, the model test, the server settings, and the four session
+    controls: stop, start, pause and resume. No `move` verb exists.
     """
 
     assert main(["--routes"]) == 0
@@ -220,6 +225,8 @@ def test_the_route_table_lists_the_reads_and_the_three_writes(
         f"POST {SERVER_SAVE_PATH}",
         f"POST {SERVER_PROBE_PATH}",
         f"POST {SESSION_STOP_PATH}",
+        f"POST {SESSION_PAUSE_PATH}",
+        f"POST {SESSION_RESUME_PATH}",
         f"POST {START_PATH}",
     ]
     assert f"GET {IDENTITY_PATH}" in lines

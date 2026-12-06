@@ -43,16 +43,21 @@ import {
   type KinSnapshot,
   type LinkState,
   type MediaStreamRef,
+  type PauseRequest,
+  type PauseResult,
   type RenameRequest,
   type RenameResult,
   type RenameStatus,
   type RecipeCoverageInfo,
   type RecipeIngredient,
   type RecipeRow,
+  type ResumeRequest,
   type SelfState,
   type SessionControlInfo,
   type SessionInfo,
   type SessionMode,
+  type SessionPauseInfo,
+  type SessionPauseState,
   type SkillStepInfo,
   type StopReleaseReport,
   type StopReport,
@@ -144,14 +149,17 @@ export const CONFIG_ENDPOINTS = {
 
 /**
  * The session surface `gateway/session_control.py` opens: one GET that answers whether the recorded
- * Kin can be stopped (and hands out the SAME per-process CSRF token the identity/config reads do),
- * and the one POST stop the whole-project goal's Phase D authorizes. Kept apart from
- * `READ_ENDPOINTS` because that tuple is the frozen read-only contract; these two are the third
- * documented exception — and unlike the config write it reduces activity rather than persisting it.
+ * Kin can be stopped or paused (and hands out the SAME per-process CSRF token the identity/config
+ * reads do), and the three POSTs the whole-project goal's Phase D authorizes: stop, pause and
+ * resume. Kept apart from `READ_ENDPOINTS` because that tuple is the frozen read-only contract;
+ * these are the third documented exception — and unlike the config write they reduce activity or
+ * withdraw an authorisation rather than persisting a setting.
  */
 export const SESSION_ENDPOINTS = {
   session: "/api/v1/dashboard/session",
   stop: "/api/v1/dashboard/session/stop",
+  pause: "/api/v1/dashboard/session/pause",
+  resume: "/api/v1/dashboard/session/resume",
 } as const;
 
 /**
@@ -190,6 +198,13 @@ export const MEMORY_ENDPOINTS = {
 export const CSRF_HEADER = "X-Minekin-CSRF-Token";
 
 const KIN_STATES: readonly KinRuntimeState[] = ["idle", "running", "unresolved"];
+const SESSION_PAUSE_STATES: readonly SessionPauseState[] = [
+  "running",
+  "pausing",
+  "paused",
+  "resuming",
+  "unavailable",
+];
 const LINK_STATES: readonly LinkState[] = ["connected", "connecting", "disconnected"];
 const SESSION_MODES: readonly SessionMode[] = ["A_companion", "B_standalone"];
 const TIMELINE_KINDS: readonly TimelineKind[] = [
@@ -1131,15 +1146,38 @@ export type SessionDecode =
   | { readonly ok: false; readonly issues: readonly string[] };
 
 /**
+ * The pause object the managed job composes onto the session read (and answers both control
+ * writes with). All four members are always present on the wire; an empty timestamp is "this
+ * moment has not happened", never a guessed time.
+ */
+function parsePauseInfo(raw: unknown, path: string, issues: string[]): SessionPauseInfo | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望暂停状态对象`);
+    return null;
+  }
+  const state = oneOf(rec.state, SESSION_PAUSE_STATES);
+  if (state === null) issues.push(`${path}.state: 未知暂停状态`);
+  const reason = asString(rec.reason);
+  if (reason === null) issues.push(`${path}.reason: 缺失或非字符串`);
+  const requestedAt = asString(rec.requestedAt);
+  if (requestedAt === null) issues.push(`${path}.requestedAt: 缺失或非字符串`);
+  const appliedAt = asString(rec.appliedAt);
+  if (appliedAt === null) issues.push(`${path}.appliedAt: 缺失或非字符串`);
+  if (state === null || reason === null || requestedAt === null || appliedAt === null) return null;
+  return { state: state as SessionPauseState, reason, requestedAt, appliedAt };
+}
+
+/**
  * The session read `gateway/session_control.py::session_read` answers: a flat document, so a missing
  * field or out-of-enum value is a whole-read mismatch rather than a partial fill — the same rule the
  * identity/config reads follow. `csrfToken` is returned beside the model but kept OUT of
- * `SessionControlInfo`, so a panel cannot render it, and the adapter echoes it back on the stop.
+ * `SessionControlInfo`, so a panel cannot render it, and the adapter echoes it back on every write.
  *
  * `unavailableControls` arrives as a `{verb: reason}` object on the wire; it becomes an ordered array
- * of `{verb, reason}` so the panel renders the recorded reasons rather than faking buttons. An empty
- * object is valid — it would mean nothing is withheld — but the server pins start/pause/resume as
- * the reasons today, so a well-formed read always carries all three.
+ * of `{verb, reason}` so the panel renders the recorded reasons rather than faking buttons.
+ * `pause` is the one OPTIONAL member: a Gateway older than the managed pause sends no object at all,
+ * which decodes as `null` ("not reported") instead of a fabricated `running`.
  */
 export function decodeSessionPayload(raw: unknown): SessionDecode {
   const rec = asRecord(raw);
@@ -1172,12 +1210,13 @@ export function decodeSessionPayload(raw: unknown): SessionDecode {
     }
     if (unavailableControls !== null) unavailableControls = collected;
   }
+  const pause = rec.pause === undefined ? null : parsePauseInfo(rec.pause, "$.pause", issues);
   const observedAt = asString(rec.observedAt);
   if (observedAt === null) issues.push("$.observedAt: 缺失或非字符串");
   const staleAfterMs = asNumber(rec.staleAfterMs);
   if (staleAfterMs === null) issues.push("$.staleAfterMs: 缺失或非数值");
   const csrfToken = asString(rec.csrfToken);
-  if (csrfToken === null) issues.push("$.csrfToken: 缺失（无法停止）");
+  if (csrfToken === null) issues.push("$.csrfToken: 缺失（无法控制）");
   if (issues.length > 0) return { ok: false, issues };
   return {
     ok: true,
@@ -1189,8 +1228,26 @@ export function decodeSessionPayload(raw: unknown): SessionDecode {
       unavailableControls: unavailableControls as UnavailableControl[],
       observedAt: observedAt as string,
       staleAfterMs: staleAfterMs as number,
+      pause,
     },
   };
+}
+
+export type PauseDecode =
+  | { readonly ok: true; readonly pause: SessionPauseInfo }
+  | { readonly ok: false; readonly issues: readonly string[] };
+
+/** The 202 answer to a pause or resume: the job's state at the moment the request was accepted. */
+export function decodePausePayload(raw: unknown): PauseDecode {
+  const rec = asRecord(raw);
+  if (rec === null) return { ok: false, issues: ["$: 暂停响应不是 object"] };
+  const issues: string[] = [];
+  if (asString(rec.schemaVersion) !== SESSION_SCHEMA_VERSION) {
+    issues.push(`$.schemaVersion: 期望 ${SESSION_SCHEMA_VERSION}`);
+  }
+  const pause = parsePauseInfo(rec.pause, "$.pause", issues);
+  if (pause === null || issues.length > 0) return { ok: false, issues };
+  return { ok: true, pause };
 }
 
 export type StopDecode =
@@ -2070,6 +2127,12 @@ export function createGatewayAdapter(options: GatewayAdapterOptions | null): Kin
       async stopSession(): Promise<ReadResult<StopResult>> {
         return unconfigured();
       },
+      async pauseSession(): Promise<ReadResult<PauseResult>> {
+        return unconfigured();
+      },
+      async resumeSession(): Promise<ReadResult<PauseResult>> {
+        return unconfigured();
+      },
       async goal(): Promise<ReadResult<GoalInfo>> {
         return unconfigured();
       },
@@ -2277,6 +2340,30 @@ export function createGatewayAdapter(options: GatewayAdapterOptions | null): Kin
         return fail("contract_mismatch", `停止结果契约不匹配：${decoded.issues.slice(0, 6).join("；")}`);
       }
       return ok(decoded.result, "gateway", `gateway://${SESSION_ENDPOINTS.stop}`);
+    },
+    async pauseSession(request: PauseRequest, signal?: AbortSignal): Promise<ReadResult<PauseResult>> {
+      const result = await postWrite(baseUrl, SESSION_ENDPOINTS.pause, timeoutMs, request, csrfToken, "暂停请求已取消。", signal);
+      if (result.kind === "failure") return { ok: false, failure: result.failure };
+      if (result.kind === "refusal") {
+        return fail("write_refused", `${result.code}：${result.message}`);
+      }
+      const decoded = decodePausePayload(result.data);
+      if (!decoded.ok) {
+        return fail("contract_mismatch", `暂停结果契约不匹配：${decoded.issues.slice(0, 6).join("；")}`);
+      }
+      return ok({ pause: decoded.pause }, "gateway", `gateway://${SESSION_ENDPOINTS.pause}`);
+    },
+    async resumeSession(request: ResumeRequest, signal?: AbortSignal): Promise<ReadResult<PauseResult>> {
+      const result = await postWrite(baseUrl, SESSION_ENDPOINTS.resume, timeoutMs, request, csrfToken, "恢复请求已取消。", signal);
+      if (result.kind === "failure") return { ok: false, failure: result.failure };
+      if (result.kind === "refusal") {
+        return fail("write_refused", `${result.code}：${result.message}`);
+      }
+      const decoded = decodePausePayload(result.data);
+      if (!decoded.ok) {
+        return fail("contract_mismatch", `恢复结果契约不匹配：${decoded.issues.slice(0, 6).join("；")}`);
+      }
+      return ok({ pause: decoded.pause }, "gateway", `gateway://${SESSION_ENDPOINTS.resume}`);
     },
     async goal(signal?: AbortSignal): Promise<ReadResult<GoalInfo>> {
       const response = await fetchJson(baseUrl, GOAL_ENDPOINTS.goal, timeoutMs, signal);

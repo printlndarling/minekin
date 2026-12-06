@@ -129,6 +129,14 @@ KIN_SAID = "KinSaid"
 #: the row carries the reading and its tick, and every intent question is a
 #: later judgement over it.
 HURT_OBSERVED = "HurtObserved"
+#: The operator's pause and resume, recorded where the session can read them back. A pause
+#: is a control fact, not a session state: the frozen state machine has no PAUSED, the
+#: client keeps running, and these rows say what stopped the actions and where the stop
+#: landed. The pause row names the boundary it took effect at, the steps already done, the
+#: skill a discarded decision was for, the authorisation it released and the time that
+#: authorisation had left; the resume row names the new authorisation.
+SESSION_PAUSED = "SessionPaused"
+SESSION_RESUMED = "SessionResumed"
 
 SESSION_EVENT_TYPES = frozenset(
     {
@@ -158,6 +166,8 @@ SESSION_EVENT_TYPES = frozenset(
         PLAYER_CHAT_OMITTED,
         KIN_SAID,
         HURT_OBSERVED,
+        SESSION_PAUSED,
+        SESSION_RESUMED,
     }
 )
 

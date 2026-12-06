@@ -556,14 +556,15 @@ export function buildMockConfig(
 }
 
 /**
- * The three control verbs the session surface withholds, spelled exactly as
- * `gateway/session_control.py::_UNAVAILABLE_CONTROLS` records them, so a mock read and a real one
- * feed the panel the same boundary. The mock never fakes these as available: stop is the only verb
- * this product can perform safely today, and a stopped-only surface is what the fixture answers.
+ * The two control verbs the fixture's session withholds, spelled exactly as the composed server
+ * reports a Gateway that owns no managed job: `pause_document()` answers `NO_MANAGED_SESSION`, and
+ * `ReadService.session` copies that reason onto both verbs. The mock never fakes them as
+ * available; a fixture has no autonomous job to pause, and an unavailable reason is the honest
+ * answer.
  */
 const MOCK_SESSION_UNAVAILABLE_CONTROLS: Record<string, string> = {
-  pause: "the session state machine has no PAUSED state yet, so there is nothing to pause into",
-  resume: "the session state machine has no PAUSED state yet, so there is nothing to resume",
+  pause: "NO_MANAGED_SESSION",
+  resume: "NO_MANAGED_SESSION",
 };
 
 /**
@@ -573,7 +574,8 @@ const MOCK_SESSION_UNAVAILABLE_CONTROLS: Record<string, string> = {
  * session that is not idle. Like identity/config, `csrfToken` is the shared mock token the adapter
  * echoes back on the stop, never rendered. `availableControls` mirrors the composed live surface —
  * `stop` plus the managed `start` the Gateway supervises — while `pause`/`resume` arrive as the
- * `{verb: reason}` object the decoder turns into ordered rows.
+ * `{verb: reason}` object the decoder turns into ordered rows. The `pause` object is the same
+ * absence in its own shape: `unavailable` with the reason this fixture's Gateway cannot pause.
  */
 export function buildMockSession(scenario: MockScenarioId, nowMs: number): Record<string, unknown> {
   const state = mockIdentityState(scenario);
@@ -583,6 +585,12 @@ export function buildMockSession(scenario: MockScenarioId, nowMs: number): Recor
     stopAllowed: state !== "idle",
     availableControls: ["stop", "start"],
     unavailableControls: MOCK_SESSION_UNAVAILABLE_CONTROLS,
+    pause: {
+      state: "unavailable",
+      reason: "NO_MANAGED_SESSION",
+      requestedAt: "",
+      appliedAt: "",
+    },
     csrfToken: MOCK_IDENTITY_CSRF,
     observedAt: iso(nowMs),
     staleAfterMs: 8_000,

@@ -57,6 +57,8 @@ from minekin_core.adapters.sqlite.session_log import (
     RESOURCE_PACK_POLICY_APPLIED,
     SESSION_IDENTITY_COMPARED,
     SESSION_INTERRUPTED,
+    SESSION_PAUSED,
+    SESSION_RESUMED,
     SESSION_STATE_TRANSITIONED,
     SKILL_STEP_RECORDED,
 )
@@ -1159,6 +1161,10 @@ TIMELINE_READING: Final[Mapping[str, tuple[str, str]]] = {
     RESOURCE_PACK_POLICY_APPLIED: ("decision", "applied"),
     CLIENT_EXITED: ("session", "unknown"),
     SESSION_STATE_TRANSITIONED: ("session", "applied"),
+    # The operator's two control facts. `applied` says Core recorded the pause or the
+    # resume at a boundary; it says nothing about how the world looked while frozen.
+    SESSION_PAUSED: ("session", "applied"),
+    SESSION_RESUMED: ("session", "applied"),
     # A step that concluded is the mind's intent meeting the world; the verdict is a
     # reading of its own `result`, so this entry is only the fallback when that reading
     # fails — the same shape as the identity row one line below.

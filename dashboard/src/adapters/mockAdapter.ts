@@ -22,9 +22,12 @@ import {
   type IdentityViewSnapshot,
   type KinSnapshot,
   type MemoryInfo,
+  type PauseRequest,
+  type PauseResult,
   type RenameRequest,
   type RenameResult,
   type RecipeCoverageInfo,
+  type ResumeRequest,
   type SessionControlInfo,
   type StopRequest,
   type StopResult,
@@ -68,6 +71,19 @@ import {
 const MOCK_RENAME_NOTICE =
   "身份已改名。离线 UUID 由名字推导，改名会解析出新的离线 UUID；背包、位置与进度不迁移，已加入过的服务器会把它当作另一个玩家。";
 const MOCK_RENAME_UNCHANGED_NOTICE = "新名字与当前名字相同，身份未变：UUID 与 revision 保持原样。";
+
+/** The same body gate `gateway/session_control.py::_control_body_reason` applies to every write. */
+function pauseBodyRefusal(request: unknown, verb: string): string | null {
+  const body = request as Record<string, unknown>;
+  const unknown = Object.keys(body).filter((key) => key !== "confirm");
+  if (unknown.length > 0) {
+    return `invalid_request：unexpected field(s): ${unknown.sort().join(", ")}`;
+  }
+  if (body.confirm !== true) {
+    return `invalid_request：${verb} requires an explicit confirmation (confirm must be true)`;
+  }
+  return null;
+}
 
 /**
  * Scripted stand-in for the Gateway read API. It produces wire-shaped documents
@@ -409,6 +425,38 @@ export function createMockAdapter(scenario: MockScenarioId, latencyMs: number): 
         return fail("contract_mismatch", `模拟停止报告与自身解码器不匹配：${decoded.issues.slice(0, 6).join("；")}`);
       }
       return ok(decoded.result, "mock", `mock://scenario/${scenario}/session/stop`);
+    },
+    async pauseSession(request: PauseRequest, signal?: AbortSignal): Promise<ReadResult<PauseResult>> {
+      await settle();
+      if (signal?.aborted === true) {
+        return fail("cancelled", "暂停请求已取消。");
+      }
+      if (scenario === "read_failed") {
+        return fail("disconnected", "模拟场景：Gateway 不可达，暂停请求无法送达。");
+      }
+      if (!sessionReadIssued) {
+        return fail("write_refused", "missing_or_bad_csrf_token：暂停前必须先成功读取会话以取得 CSRF 令牌。");
+      }
+      const refusal = pauseBodyRefusal(request, "pausing");
+      if (refusal !== null) return fail("write_refused", refusal);
+      // The fixture's Gateway owns no managed job, so the same refusal the real server gives an
+      // observed-only session is the honest mock answer; the panel can still render the state.
+      return fail("write_refused", "session_pause_unavailable：NO_MANAGED_SESSION");
+    },
+    async resumeSession(request: ResumeRequest, signal?: AbortSignal): Promise<ReadResult<PauseResult>> {
+      await settle();
+      if (signal?.aborted === true) {
+        return fail("cancelled", "恢复请求已取消。");
+      }
+      if (scenario === "read_failed") {
+        return fail("disconnected", "模拟场景：Gateway 不可达，恢复请求无法送达。");
+      }
+      if (!sessionReadIssued) {
+        return fail("write_refused", "missing_or_bad_csrf_token：恢复前必须先成功读取会话以取得 CSRF 令牌。");
+      }
+      const refusal = pauseBodyRefusal(request, "resuming");
+      if (refusal !== null) return fail("write_refused", refusal);
+      return fail("write_refused", "session_not_paused：NO_MANAGED_SESSION");
     },
     async goal(signal?: AbortSignal): Promise<ReadResult<GoalInfo>> {
       await settle();

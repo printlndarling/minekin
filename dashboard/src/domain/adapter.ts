@@ -10,9 +10,12 @@ import type {
   IdentityInfo,
   KinSnapshot,
   MemoryInfo,
+  PauseRequest,
+  PauseResult,
   RenameRequest,
   RenameResult,
   RecipeCoverageInfo,
+  ResumeRequest,
   SessionControlInfo,
   StopRequest,
   StopResult,
@@ -74,7 +77,8 @@ export interface TimelineQuery {
  * the Gateway owns as a background job. No surface moves or injects a game input — `stopSession`
  * only reduces activity (it releases held inputs and ends the session through Core's own
  * `stop_session`), `startSession` only asks the Gateway's own supervisor to prepare and supervise a
- * launch, and pause/resume stay recorded as unavailable reasons rather than wired.
+ * launch, and `pauseSession`/`resumeSession` ask that same managed job to freeze and restore the
+ * input lease at its own step boundary — never a game input, and never a session state.
  */
 export interface KinReadAdapter {
   sessionJob(signal?: AbortSignal): Promise<ReadResult<SessionJobInfo>>;
@@ -123,6 +127,18 @@ export interface KinReadAdapter {
    * buckets are preserved rather than folded into a bare success.
    */
   stopSession(request: StopRequest, signal?: AbortSignal): Promise<ReadResult<StopResult>>;
+  /**
+   * Ask the managed autonomous job to pause at its next step boundary. A `202` means the request
+   * is in the job's hands, not that it took effect: the panel reads the applied fact from the
+   * `pause` object and the `SessionPaused` row, never from this answer alone.
+   */
+  pauseSession(request: PauseRequest, signal?: AbortSignal): Promise<ReadResult<PauseResult>>;
+  /**
+   * Ask a paused managed job to take its remaining authorisation back. The resume needs a newer
+   * world reading and the same generation; a failed check ends the run with `PAUSE_NOT_RESUMABLE`,
+   * which the job record reports rather than this response.
+   */
+  resumeSession(request: ResumeRequest, signal?: AbortSignal): Promise<ReadResult<PauseResult>>;
   /**
    * The standing goal the operator already saved, projected by `gateway/goal_read.py`: the milestone
    * label/product/quantity/source item, and either the gross build plan the curated recipe catalog

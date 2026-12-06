@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import threading
@@ -12,7 +13,11 @@ import pytest
 
 from gateway import session_jobs
 from gateway.server import ReadService
-from minekin_core.application.autonomous_play import MAX_STEP_BUDGET
+from minekin_core.application.autonomous_play import (
+    MAX_STEP_BUDGET,
+    PAUSE_STATE_PAUSED,
+    PAUSE_STATE_RUNNING,
+)
 from minekin_core.application.ports.clock import FakeClock
 from minekin_core.cli.init import initialise_identity
 from minekin_core.cli.session_runtime import SessionOutcome, SessionRun
@@ -311,6 +316,132 @@ def test_provider_off_alone_does_not_select_the_rules_in_the_managed_environment
     # No name chosen: the model policy's named stop is what a missing provider means, and the
     # rules are never selected in the operator's place.
     assert DECISION_POLICY_VARIABLE not in captured[0]
+
+
+class _BlockingLaunch:
+    """A managed launch that stays in its run until the test lets it end.
+
+    The pause request lives while the worker is inside `start_and_supervise`; a launch
+    that returned at once would leave only an ended job to pause.
+    """
+
+    def __init__(self) -> None:
+        self.launched = threading.Event()
+        self.release = threading.Event()
+        self.pauses: list[Any] = []
+
+    def prepare(self, **kwargs: Any) -> Any:
+        return SimpleNamespace(installed=0, reused=1, recipe=Path("unused"))
+
+    async def launch(self, **kwargs: Any) -> Any:
+        self.pauses.append(kwargs["action_pause"])
+        self.launched.set()
+        while not self.release.is_set():
+            await asyncio.sleep(0.01)
+        return SimpleNamespace(session_id="test", run_id="run"), SessionRun(
+            outcome=SessionOutcome.CLIENT_EXITED,
+            session_state=SessionState.STOPPED,
+            connection_state=None,
+            events_applied=0,
+            events_ignored=0,
+            client_exit_code=0,
+        )
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(session_jobs, "prepare_auto_bundle_start", self.prepare)
+        monkeypatch.setattr(session_jobs, "start_and_supervise", self.launch)
+
+
+def test_a_pause_travels_from_the_request_to_the_worker_and_back(
+    jobs: session_jobs.SessionJobs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole pause round trip, through the object the worker actually receives.
+
+    The job record is the only place the operator can read what the turn did, so the
+    phase has to move only when the worker reaches a boundary: asked is `pausing`,
+    acknowledged is `paused`, resumed is `supervising` again. A paused job stays active,
+    which is what keeps the duration clock and the stop request alive.
+    """
+
+    launch = _BlockingLaunch()
+    launch.install(monkeypatch)
+    try:
+        assert jobs.start(body(autonomousSteps=2))[0] == 202
+        assert launch.launched.wait(JOB_SETTLE_SECONDS)
+        assert jobs.pause_document()["state"] == "running"
+
+        assert jobs.request_pause()
+        pausing = jobs.pause_document()
+        assert pausing["state"] == "pausing"
+        assert pausing["requestedAt"]
+        assert pausing["appliedAt"] == ""
+
+        control = launch.pauses[0]
+        assert control is not None
+        control.acknowledge(state=PAUSE_STATE_PAUSED, remaining_authorization_ms=12_345)
+        record = jobs.read()["job"]
+        assert record["phase"] == "paused"
+        assert record["pauseRemainingAuthorizationMs"] == 12_345
+        paused = jobs.pause_document()
+        assert paused["state"] == "paused"
+        assert paused["appliedAt"]
+
+        assert jobs.request_resume()
+        assert jobs.pause_document()["state"] == "resuming"
+        control.acknowledge(state=PAUSE_STATE_RUNNING, remaining_authorization_ms=12_345)
+        assert jobs.read()["job"]["phase"] == "supervising"
+        assert jobs.pause_document()["state"] == "running"
+
+        # A pause is not an ending: the job is active again, and a stop order is
+        # accepted while the second pause is in effect.
+        assert jobs.request_pause()
+        control.acknowledge(state=PAUSE_STATE_PAUSED, remaining_authorization_ms=12_345)
+        assert jobs.pause_document()["state"] == "paused"
+        assert jobs.request_stop()
+        # The stop now owns the job's ending; a pause and a stop cannot both be pending.
+        stopping = jobs.pause_document()
+        assert stopping["state"] == "unavailable"
+        assert stopping["reason"] == "SESSION_STOPPING"
+    finally:
+        launch.release.set()
+        jobs.close()
+
+    # The run is over and the pause died with it, rather than outliving its worker.
+    assert jobs.pause_document()["state"] == "unavailable"
+
+
+def test_a_job_without_autonomous_steps_has_no_pause_to_offer(
+    jobs: session_jobs.SessionJobs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No autonomous turn, no boundary to pause at: the launch gets no control and the
+    read names the reason instead of a state that could never be reached."""
+
+    launch = _BlockingLaunch()
+    launch.install(monkeypatch)
+    try:
+        assert jobs.start(body(autonomousSteps=0))[0] == 202
+        assert launch.launched.wait(JOB_SETTLE_SECONDS)
+        assert launch.pauses == [None]
+        document = jobs.pause_document()
+        assert document["state"] == "unavailable"
+        assert document["reason"] == "NO_AUTONOMOUS_STEPS"
+        assert not jobs.request_pause()
+        assert not jobs.request_resume()
+    finally:
+        launch.release.set()
+        jobs.close()
+
+
+def test_no_managed_job_means_no_pause_channel(jobs: session_jobs.SessionJobs) -> None:
+    document = jobs.pause_document()
+    assert document == {
+        "state": "unavailable",
+        "reason": "NO_MANAGED_SESSION",
+        "requestedAt": "",
+        "appliedAt": "",
+    }
+    assert not jobs.request_pause()
+    assert not jobs.request_resume()
 
 
 def _run_job_to_end(
