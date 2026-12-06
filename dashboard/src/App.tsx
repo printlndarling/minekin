@@ -17,6 +17,8 @@ import { MemoryPanel } from "./panels/MemoryPanel";
 import { AlertsPanel } from "./panels/AlertsPanel";
 import { CapabilityPanel } from "./panels/CapabilityPanel";
 import { OverviewPanel } from "./panels/OverviewPanel";
+import { MindBoundariesPanel, MindGoalPanel, MindMemoryPanel } from "./panels/MindPanel";
+import { PlayerVitalsPanel } from "./panels/PlayerVitalsPanel";
 import { SessionProgressPanel } from "./panels/SessionProgressPanel";
 import { SkillStepPanel } from "./panels/SkillStepPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
@@ -30,7 +32,7 @@ import { useSessionRead } from "./hooks/useSessionController";
 import { useGoalRead } from "./hooks/useGoalController";
 import { useRecipeCoverageRead } from "./hooks/useRecipeCoverageController";
 import { useMemoryRead } from "./hooks/useMemoryController";
-import { readStatusOf, type ReadStatus } from "./shell/readStatus";
+import { readStatusOf, worstReadStatus, type ReadStatus } from "./shell/readStatus";
 import styles from "./App.module.css";
 
 export type { PageId } from "./shell/navigation";
@@ -97,6 +99,7 @@ function Dashboard({
 
   const statusFor: Record<PageId, ReadStatus> = {
     overview: snapshotStatus,
+    mind: worstReadStatus([snapshotStatus, goalStatus, memoryStatus]),
     task: goalStatus,
     timeline: timelineStatus,
     memory: memoryStatus,
@@ -191,6 +194,15 @@ function Dashboard({
                 failure={timelineRead.failure}
               />
               <SkillStepPanel snapshot={snapshotRead.snapshot} />
+            </>
+          ) : null}
+          {page === "mind" ? (
+            <>
+              <MindGoalPanel adapter={adapter} nowMs={nowMs} />
+              <PlayerVitalsPanel signal={snapshotRead.snapshot.selfState} nowMs={nowMs} />
+              <SkillStepPanel snapshot={snapshotRead.snapshot} />
+              <MindMemoryPanel adapter={adapter} nowMs={nowMs} />
+              <MindBoundariesPanel liveView={snapshotRead.snapshot.liveView} />
             </>
           ) : null}
           {page === "task" ? <GoalPanel adapter={adapter} nowMs={nowMs} /> : null}

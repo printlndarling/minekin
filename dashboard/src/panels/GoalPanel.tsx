@@ -6,7 +6,7 @@ import styles from "./goal.module.css";
 const SOURCE_NOTE =
   "这是下次运行使用的已存目标。合成计划显示总材料预算（非背包已有），包含需要制作的工作台；实际进展请查看会话动作记录。";
 
-function goalIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
+export function goalIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
   const at = Date.parse(observedAt);
   if (Number.isNaN(at)) return true;
   return nowMs - at > staleAfterMs;
@@ -19,7 +19,7 @@ function goalIsStale(observedAt: string, staleAfterMs: number, nowMs: number): b
  * token always rides along in the render, so the panel never paraphrases a boundary into hiding
  * the exact word the read returned.
  */
-function boundaryCopy(precondition: string): string {
+export function boundaryCopy(precondition: string): string {
   if (precondition === "CRAFT_GRID_TOO_SMALL") {
     return "该配方需要更大的合成网格，当前配方知识没有提供可达到该网格的前提。";
   }

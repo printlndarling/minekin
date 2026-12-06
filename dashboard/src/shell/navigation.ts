@@ -1,13 +1,13 @@
 /**
  * The shell's navigation model.
  *
- * A page exists only when a real read backs it: the pages below map onto the three
- * frozen contract GET routes plus the three authorized writes (identity rename, config
- * persist, session stop). Nothing here reserves a slot for a feature Core cannot answer — an
- * unimplemented surface is a named row on the 数据源与缺口 page, not a tab that renders a stub.
+ * A page exists only when a real read backs it: each page below names the reads it renders,
+ * and a page may compose several reads (the mind page does). Nothing here reserves a slot
+ * for a feature Core cannot answer — an unimplemented surface is a named row on the
+ * 数据源与缺口 page, not a tab that renders a stub.
  */
 
-export type PageId = "overview" | "task" | "timeline" | "memory" | "alerts" | "config" | "server" | "identity" | "session" | "recipes" | "data";
+export type PageId = "overview" | "mind" | "task" | "timeline" | "memory" | "alerts" | "config" | "server" | "identity" | "session" | "recipes" | "data";
 
 export interface NavItem {
   readonly id: PageId;
@@ -27,6 +27,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: "现在",
     items: [
       { id: "overview", label: "总览", hint: "是谁、在哪个世界、走到哪一步" },
+      { id: "mind", label: "心智 · 当前状态", hint: "当前目标、最近一步、身体与记忆来源的只读汇总，不提供实时思维流" },
       { id: "task", label: "任务 · 目标与计划", hint: "已存目标的里程碑与目录推得的合成计划（纯读，不报实时进度）" },
       { id: "recipes", label: "配方知识 · 覆盖边界", hint: "精选目录覆盖哪些合成、各自形状与来源，并声明它不是通用合成源（纯读）" },
     ],

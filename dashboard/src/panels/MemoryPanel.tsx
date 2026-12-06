@@ -101,14 +101,14 @@ export function MemoryPanel({
   );
 }
 
-function memoryIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
+export function memoryIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
   const at = Date.parse(observedAt);
   if (Number.isNaN(at)) return true;
   return nowMs - at > staleAfterMs;
 }
 
 /** Why a packet has no rows, said differently for an empty ledger and a ledger it could not open. */
-function emptyText(kind: "承诺" | "人物结论", status: MemoryPacketStatus): string {
+export function emptyText(kind: "承诺" | "人物结论", status: MemoryPacketStatus): string {
   switch (status) {
     case "found":
       return "";
@@ -123,7 +123,7 @@ function emptyText(kind: "承诺" | "人物结论", status: MemoryPacketStatus):
   }
 }
 
-function statusLabel(status: MemoryPacketStatus): string {
+export function statusLabel(status: MemoryPacketStatus): string {
   switch (status) {
     case "found":
       return "读到了记录";
