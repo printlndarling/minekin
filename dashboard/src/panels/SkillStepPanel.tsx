@@ -119,7 +119,9 @@ export interface SkillStepPanelProps {
  * ledger fact only: a row lands when a step CONCLUDES (verdict from the later world
  * readings), so this is the newest concluded step, never the in-flight one, and a Kin
  * that never drove skills keeps the whole group as a named gap rather than a zeroed-out
- * one. Cost and model config are named `not_wired` gaps — Core records them only in the
+ * one. `decisionReason` is the mind's own sentence for choosing the step, so it is a
+ * separate row from `reason`, which is the outcome's failure token. Cost and model config
+ * are named `not_wired` gaps — Core records them only in the
  * run document, which this read surface does not parse. `behaviorParameters` is the
  * exception: a sealed run's craft step shows its redacted `target_item`/`quantity` here;
  * persona and history summaries likewise require that verified document and describe inputs,
@@ -151,6 +153,7 @@ export function SkillStepPanel({ snapshot }: SkillStepPanelProps) {
             field={group.value.decisionSource}
             gloss={(v) => SOURCE_LABELS[v] ?? v}
           />
+          <MemberRow label="决策理由" field={group.value.decisionReason} />
           {readingGuidance ? <p className={styles.panelNote} data-testid="skill-step-reading-guidance">
             读数解释：{readingGuidance}
           </p> : null}

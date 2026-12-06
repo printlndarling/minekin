@@ -179,13 +179,16 @@ _HURT_DETAIL_FIELDS: Final = ("attacker_type", "source_type")
 
 # The skill-step row is what a running autonomous/skill session leaves in the ledger: one
 # concluded step with the verdict of the *later world readings*, never the Bridge's own
-# "SUCCEEDED". The names below are the whole projected surface, in rendering order —
-# `action_id` is deliberately absent: the lease tests already pin that an action identifier
-# stays in the ledger, and a skill row carries one per step. `result` and `decision_source`
-# are Core's own enum tokens (`ActionResultClass` / the mind's decision sources), and
-# `reason`/`attribution`/`model_refusal` are named tokens that are empty strings when the
-# run's shape leaves nothing to report — a confirmed step has no failure reason, a scripted
-# plan has no goal, a local decision never reached a model.
+# "SUCCEEDED". The names below are the whole compact timeline detail surface, in rendering
+# order — `action_id` is deliberately absent: the lease tests already pin that an action
+# identifier stays in the ledger, and a skill row carries one per step. `result` and
+# `decision_source` are Core's own enum tokens (`ActionResultClass` / the mind's decision
+# sources), and `reason`/`attribution`/`model_refusal` are named tokens that are empty
+# strings when the run's shape leaves nothing to report — a confirmed step has no failure
+# reason, a scripted plan has no goal, a local decision never reached a model.
+# `decision_reason` is absent here on purpose: it is the mind's own sentence, up to 400
+# characters, and rides the snapshot group's `decisionReason` member where a panel can give
+# it a paragraph instead of folding prose into this token line.
 _SKILL_STEP_DETAIL_FIELDS: Final = (
     "step_index",
     "skill",
@@ -233,6 +236,13 @@ _SKILL_FAILURE_UNATTRIBUTED: Final = (
 _SKILL_MODEL_ANSWERED: Final = "模型作答了这一步：model_refusal 是空串，没有拒止可报。"
 _SKILL_MODEL_NOT_ASKED: Final = (
     "这一步的决策来源不经过模型（DECISION_FROM_LOCAL 或 OPERATOR_PLAN）：拒止概念不适用。"
+)
+_SKILL_DECISION_LOCAL: Final = "这一步由本地代码决定（安全保护或规则策略），没有模型自述的理由。"
+_SKILL_DECISION_OPERATOR: Final = (
+    "这是一次 --skill-plan 脚本运行：步骤由操作员写下，没有模型自述的理由。"
+)
+_SKILL_DECISION_UNRECORDED: Final = (
+    "这一行没有记下决策理由（台账行可能早于该成员，或这次决定没有写理由），不补造。"
 )
 _SKILL_MODEL_COST: Final = (
     "调用花费（model_calls / model_spent_micro / model_cap_refusals）只在 run document 的 "
@@ -938,6 +948,15 @@ def _skill_steps_group(
             "（DECISION_FROM_MODEL / DECISION_FROM_LOCAL / OPERATOR_PLAN 之一）。",
         )
     )
+    decision_reason = named("decision_reason")
+    if decision_reason is not None:
+        decision_reason_field = present(decision_reason)
+    elif decision in {"DECISION_FROM_LOCAL", "local_reflection"}:
+        decision_reason_field = missing("unavailable", _SKILL_DECISION_LOCAL)
+    elif decision == "OPERATOR_PLAN":
+        decision_reason_field = missing("unavailable", _SKILL_DECISION_OPERATOR)
+    else:
+        decision_reason_field = missing("unknown", _SKILL_DECISION_UNRECORDED)
     refusal = named("model_refusal")
     if refusal is not None:
         refusal_field = present(refusal)
@@ -1004,6 +1023,7 @@ def _skill_steps_group(
         "reason": reason_field,
         "attribution": attribution_field,
         "decisionSource": decision_field,
+        "decisionReason": decision_reason_field,
         "modelRefusal": refusal_field,
         "stepCount": count_field,
         # Cost is this row's allowlisted step-time accounting when recorded;

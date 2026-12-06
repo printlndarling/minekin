@@ -106,10 +106,13 @@ export interface EvidenceRef {
  * because each one is empty *by construction* for some legal run shape — a scripted
  * `--skill-plan` run has no goal, a CONFIRMED step has no failure reason, a local
  * decision never reached a model — and the Gateway renders those as named gaps rather
- * than as `""` or `0`. `result` and `decisionSource` stay plain strings: they are Core's
- * own enum tokens projected verbatim, and a new token from Core must render rather than
- * fail the whole snapshot decode. `modelCost`/`modelConfig` never carry a value: Core
- * records them only in the run document, which this read surface does not parse.
+ * than as `""` or `0`. `decisionReason` is the one member that is prose rather than a
+ * token: the mind's own sentence for choosing the step, kept separate from `reason`,
+ * which is the outcome's failure token. `result` and `decisionSource` stay plain strings:
+ * they are Core's own enum tokens projected verbatim, and a new token from Core must
+ * render rather than fail the whole snapshot decode. `modelCost`/`modelConfig` never
+ * carry a value: Core records them only in the run document, which this read surface
+ * does not parse.
  * `behaviorParameters` and mind-input provenance are read from a run document: each lands
  * as a value only for a sealed, verified bundle that carries a run document, and stays a
  * named `not_wired` gap otherwise. It is a backward-compatible addition, so the decoder
@@ -124,6 +127,7 @@ export interface SkillStepInfo {
   readonly reason: Field<string>;
   readonly attribution: Field<string>;
   readonly decisionSource: Field<string>;
+  readonly decisionReason: Field<string>;
   readonly modelRefusal: Field<string>;
   readonly stepCount: Field<number>;
   readonly modelCost: Field<string>;

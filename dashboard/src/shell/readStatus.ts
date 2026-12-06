@@ -48,3 +48,20 @@ export function readStatusOf(
   if (read.isLoading) return { tone: "muted", text: "读取中" };
   return { tone: "ok", text: "在读" };
 }
+
+const TONE_ORDER: Record<Tone, number> = { bad: 3, warn: 2, muted: 1, ok: 0 };
+
+/**
+ * One page can rest on more than one read. Its navigation dot has to answer the operator's
+ * question — is anything on this page not answering — so the worst member wins: a failed
+ * read is not hidden by a healthy one beside it, and a page still loading is not reported
+ * as fully read. An empty list is "read", not a failure: a page with no channel has nothing
+ * to complain about.
+ */
+export function worstReadStatus(statuses: readonly ReadStatus[]): ReadStatus {
+  let worst: ReadStatus = { tone: "ok", text: "在读" };
+  for (const status of statuses) {
+    if (TONE_ORDER[status.tone] > TONE_ORDER[worst.tone]) worst = status;
+  }
+  return worst;
+}
