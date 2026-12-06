@@ -7,7 +7,10 @@ step wrote itself (`product_id`, see `SkillStep`), never guessed from reasons or
 skill names. Like the sibling retrievers this packet carries evidence with its
 sources and refuses to invent: no anchor, no ledger, or no hit all read as such,
 and a row whose payload does not survive its own digest is skipped and counted
-rather than silently dropped or trusted.
+rather than silently dropped or trusted. A step that decided from a body reading
+carries that condition (`survival_phase`) beside its outcome, so a past attempt
+says what the body looked like when it was chosen, not what it looked like after
+later readings judged the result.
 """
 
 from __future__ import annotations
@@ -37,6 +40,10 @@ RECORD_LIMIT: int = 8
 #: (the first recall scan lost 45), and the row's position still finds the full
 #: text for anyone who wants it.
 MAX_REASON_CHARS: int = 240
+#: The longest body-condition token a step may carry. It is a Core phase name,
+#: not free text; a longer or non-string value is malformed and its row is
+#: skipped rather than clipped into something that looks like a phase.
+MAX_SURVIVAL_PHASE_CHARS: int = 32
 
 
 def recall_goal_history(
@@ -165,6 +172,14 @@ def _record(row: sqlite3.Row) -> dict[str, object] | None:
         clipped_reason = (
             reason if len(reason) <= MAX_REASON_CHARS else reason[: MAX_REASON_CHARS - 1] + "…"
         )
+        # A row written before the field existed has no key; that is carried as
+        # None ("not recorded"), not guessed into a phase. An empty string is a
+        # written fact: the decision had no body reading.
+        survival_phase = payload.get("survival_phase")
+        if survival_phase is not None and (
+            not isinstance(survival_phase, str) or len(survival_phase) > MAX_SURVIVAL_PHASE_CHARS
+        ):
+            return None
         for key in ("event_id", "run_id"):
             reference = row[key]
             if reference is not None and (not isinstance(reference, str) or len(reference) > 128):
@@ -189,6 +204,7 @@ def _record(row: sqlite3.Row) -> dict[str, object] | None:
             "result": payload["result"],
             "reason": clipped_reason,
             "product_id": anchor,
+            "survival_phase": survival_phase,
         },
     }
 

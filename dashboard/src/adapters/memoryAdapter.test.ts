@@ -155,6 +155,7 @@ function goalHistoryRecord(over: Record<string, unknown>): Record<string, unknow
     reason: "",
     product_id: "minecraft:wooden_pickaxe",
     association: "product",
+    survival_phase: "hungry",
     ...over,
   };
 }
@@ -523,6 +524,44 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(row.result).toBe("CONFIRMED");
     expect(row.trustClass).toBe("CORE");
     expect(row.observedAtUtc).toBe("2026-12-06T00:00:00+00:00");
+    expect(row.survivalPhase).toBe("hungry");
+  });
+
+  it("决策时处境缺席的旧行读成未记录，不当成当时身体稳定", () => {
+    const older = doc({});
+    const history = older.goalHistory as Record<string, unknown>;
+    const records = history.records as Record<string, unknown>[];
+    delete records[0]!.survival_phase;
+
+    const decoded = decodeMemoryPayload(older);
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const packet = decoded.memory.goalHistory;
+    if (!("value" in packet)) throw new Error("目标历史应可读");
+    expect(packet.value.records[0]?.survivalPhase).toBeNull();
+  });
+
+  it("决策时处境为空串表示这一步没有决策读数，不是缺字段", () => {
+    const decoded = decodeMemoryPayload(
+      doc({ goalHistory: goalHistory({ records: [goalHistoryRecord({ survival_phase: "" })] }) }),
+    );
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const packet = decoded.memory.goalHistory;
+    if (!("value" in packet)) throw new Error("目标历史应可读");
+    expect(packet.value.records[0]?.survivalPhase).toBe("");
+  });
+
+  it("决策时处境类型不符或超长时拒绝整份读数", () => {
+    for (const phase of [7, "x".repeat(33)]) {
+      expect(
+        decodeMemoryPayload(
+          doc({ goalHistory: goalHistory({ records: [goalHistoryRecord({ survival_phase: phase })] }) }),
+        ).ok,
+      ).toBe(false);
+    }
   });
 
   it("旧版 Gateway 没有目标历史时两个成员都给具名缺口，不把缺席读成没试过", () => {

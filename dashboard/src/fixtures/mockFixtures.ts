@@ -966,6 +966,7 @@ export function buildMockMemory(nowMs: number): Record<string, unknown> {
           reason: "CRAFT_RESULT_NOT_VISIBLE",
           product_id: "minecraft:wooden_pickaxe",
           association: "product",
+          survival_phase: "hungry",
         },
         {
           event_id: "event-step-mock-2",

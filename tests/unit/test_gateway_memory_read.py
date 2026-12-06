@@ -120,9 +120,20 @@ def _goal_step(
     skill: str = "craft_take_result",
     result: str = "CONFIRMED",
     reason: str = "",
+    survival_phase: str | None = None,
 ) -> None:
     """One step row the goal-history reader can anchor on, attributed to a stated run."""
 
+    payload: dict[str, object] = {
+        "skill": skill,
+        "result": result,
+        "reason": reason,
+        "product_id": product_id,
+        "goal_product_id": goal_product_id,
+        "goal": "",
+    }
+    if survival_phase is not None:
+        payload["survival_phase"] = survival_phase
     asyncio.run(
         log_for(root).record_session_event(
             event_type=SKILL_STEP_RECORDED,
@@ -130,14 +141,7 @@ def _goal_step(
             run_id=run_id,
             session_id=SESSION_ID,
             generation=1,
-            payload={
-                "skill": skill,
-                "result": result,
-                "reason": reason,
-                "product_id": product_id,
-                "goal_product_id": goal_product_id,
-                "goal": "",
-            },
+            payload=payload,
             source=EventSource.CORE,
             trust_class=TrustClass.CORE,
         )
@@ -485,6 +489,29 @@ def test_the_goal_history_is_carried_for_the_saved_goal_product(
     assert newest["trust_class"] == "CORE"
     assert newest["product_id"] == product
     assert document["activeRunExcluded"] is False
+
+
+def test_the_goal_history_carries_the_body_condition_each_step_decided_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The memory page and the mind read the same packet: a step's decision-time
+    body condition is carried through untouched, and an older row that has none
+    stays readable with null rather than a guessed phase."""
+
+    seed_kin(tmp_path)
+    product = "minecraft:wooden_pickaxe"
+    _save_goal(tmp_path, product)
+    _goal_step(tmp_path, run_id="old-run", product_id=product)
+    _goal_step(tmp_path, run_id="old-run", product_id=product, survival_phase="hungry")
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=None, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    rows = _records(_packet(document, "goalHistory"))
+    assert [row["survival_phase"] for row in rows] == ["hungry", None]
 
 
 def test_without_a_saved_goal_the_history_names_the_missing_anchor(

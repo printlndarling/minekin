@@ -21,6 +21,7 @@ import type {
 } from "../domain/model";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
+import { SURVIVAL_PHASE_LABELS } from "../domain/labels";
 import { readingIsStale } from "../lib/format";
 import styles from "./memory.module.css";
 
@@ -135,7 +136,7 @@ export function MemoryPanel({
           <section className={styles.section} data-testid="memory-goal-history">
             <h3 className={styles.sectionHead}>这个目标最近的尝试</h3>
             <p className={styles.rule} data-testid="memory-goal-history-rule">
-              按下次托管运行会使用的目标产物，在账本里找最近的步骤，回答为这个目标试过什么、停在哪。它是历史读数，不是当前世界或背包，也不是动作许可。原因太长时只带前 240 字，完整文本仍在这一行记录的账本位置上。
+              按下次托管运行会使用的目标产物，在账本里找最近的步骤，回答为这个目标试过什么、停在哪。它是历史读数，不是当前世界或背包，也不是动作许可。原因太长时只带前 240 字，完整文本仍在这一行记录的账本位置上。每一步的决策时处境，是那一步被选中时读到的身体，不是现在的身体。
             </p>
             <GoalHistorySection anchor={memory.goalAnchor} history={memory.goalHistory} />
           </section>
@@ -462,6 +463,21 @@ function GoalHistorySection({
   );
 }
 
+/**
+ * What a goal-history row says about the body it decided from. Null is an old
+ * row without the member; empty is a decision that had no reading. Neither may
+ * be rendered as `stable`, and neither says anything about the current body.
+ */
+export function goalSurvivalText(phase: string | null): string {
+  if (phase === null) {
+    return "这一行早于该成员，台账没有记下决策时的身体读数，不补造。";
+  }
+  if (phase === "") {
+    return "这一步没有决策时的身体读数（脚本计划或决定没有建立在读数上）。";
+  }
+  return `${SURVIVAL_PHASE_LABELS[phase] ?? phase}（${phase}）`;
+}
+
 function GoalHistoryRow({ record }: { readonly record: GoalHistoryRecord }) {
   return (
     <li
@@ -480,6 +496,12 @@ function GoalHistoryRow({ record }: { readonly record: GoalHistoryRecord }) {
             原因 <code>{record.reason}</code>
           </>
         )}
+      </p>
+      <p
+        className={styles.meta}
+        data-testid={`memory-goal-step-survival-${record.eventId ?? record.eventPosition}`}
+      >
+        决策时处境：{goalSurvivalText(record.survivalPhase)}
       </p>
       <p className={styles.meta}>
         关联：{goalAssociationText(record.association)} · 记录于 {record.observedAtUtc} · 运行{" "}

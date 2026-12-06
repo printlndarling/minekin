@@ -883,6 +883,12 @@ export interface GoalHistoryRecord {
   /** The product the step wrote itself; empty for a row older than the anchor. */
   readonly productId: string;
   readonly association: GoalAssociation;
+  /**
+   * The body condition on the reading this step decided from, as the step wrote
+   * it. Empty means the decision had no reading (a scripted plan or a hold
+   * taken without one); null means the row predates the member.
+   */
+  readonly survivalPhase: string | null;
 }
 
 /**

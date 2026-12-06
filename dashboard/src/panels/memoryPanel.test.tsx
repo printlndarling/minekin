@@ -52,6 +52,8 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     expect(goalHistory).toHaveTextContent("craft_take_result");
     expect(goalHistory).toHaveTextContent("不是当前世界");
     expect(goalHistory).toHaveTextContent("不是动作许可");
+    expect(goalHistory).toHaveTextContent("决策时处境：饥饿（hungry）");
+    expect(goalHistory).toHaveTextContent("不是现在的身体");
 
     const lastSession = screen.getByTestId("memory-last-session");
     expect(lastSession).toHaveTextContent("上次会话");
@@ -92,6 +94,42 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
       expect(await screen.findByTestId("memory-goal-history-anchor")).toHaveTextContent(
         "启动环境里的目标产物 minecraft:wooden_pickaxe",
       );
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("旧行没有决策时处境时说未记录，脚本步的空值也不补造身体状态", async () => {
+    const original = globalThis.fetch;
+    const memory = buildMockMemory(Date.now());
+    const history = memory.goalHistory as Record<string, unknown>;
+    const records = history.records as Record<string, unknown>[];
+    records[0]!.survival_phase = "";
+    delete records[1]!.survival_phase;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/memory")) {
+        return new Response(JSON.stringify(memory), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="memory"
+        />,
+      );
+      const scripted = await screen.findByTestId("memory-goal-step-survival-event-step-mock-1");
+      expect(scripted).toHaveTextContent("决策时处境");
+      expect(scripted).toHaveTextContent("没有决策时的身体读数");
+      const older = screen.getByTestId("memory-goal-step-survival-event-step-mock-2");
+      expect(older).toHaveTextContent("早于该成员");
+      expect(older).toHaveTextContent("不补造");
     } finally {
       globalThis.fetch = original;
     }
