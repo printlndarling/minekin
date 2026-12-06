@@ -3,16 +3,11 @@ import type { KinReadAdapter } from "../domain/adapter";
 import type { RecipeRow } from "../domain/model";
 import { useRecipeCoverageRead } from "../hooks/useRecipeCoverageController";
 import { Panel } from "../components/Panel";
+import { readingIsStale } from "../lib/format";
 import styles from "./recipe.module.css";
 
 const SOURCE_NOTE =
   "合成知识来自 Core 精选目录的版本化读数（`gateway/recipe_read.py`）：这一页只把目录自己声明的覆盖边界投影出来，不写入、不改动，也不显示任何执行进度。目录覆盖有限、且 `universal` 恒为 false——它不是通用合成源，目录之外的产物在任务页会以具名边界另行说明。";
-
-function coverageIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
-  const at = Date.parse(observedAt);
-  if (Number.isNaN(at)) return true;
-  return nowMs - at > staleAfterMs;
-}
 
 function provenanceLabel(row: RecipeRow): string {
   return row.provenance === "live_confirmed" ? "已在受控服务器看过" : "精选自游戏数据·未看过";
@@ -65,7 +60,7 @@ export function RecipeCoveragePanel({
       {coverage === null ? null : (
         <>
           <p className={styles.freshness} data-testid="recipe-freshness">
-            {coverageIsStale(coverage.observedAt, coverage.staleAfterMs, nowMs)
+            {readingIsStale(coverage.observedAt, coverage.staleAfterMs, nowMs)
               ? "读数已陈旧：以最新一次成功读取为准。"
               : `读数新鲜（观测于 ${coverage.observedAt}）。`}
           </p>

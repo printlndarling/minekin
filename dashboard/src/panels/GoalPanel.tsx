@@ -2,6 +2,7 @@ import type { KinReadAdapter } from "../domain/adapter";
 import type { GoalFieldOrigin, GoalInfo } from "../domain/model";
 import { useGoalRead } from "../hooks/useGoalController";
 import { Panel } from "../components/Panel";
+import { readingIsStale } from "../lib/format";
 import styles from "./goal.module.css";
 
 const FIELD_LABELS: Record<GoalFieldOrigin, string> = {
@@ -94,12 +95,6 @@ export function GoalErrorNotes({
   );
 }
 
-export function goalIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
-  const at = Date.parse(observedAt);
-  if (Number.isNaN(at)) return true;
-  return nowMs - at > staleAfterMs;
-}
-
 /**
  * Which known limit a null plan names, in the operator's words. Two boundaries reach this panel
  * and they are not the same sentence: one says the catalog has no recipe for the product, the
@@ -152,7 +147,7 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
           <GoalErrorNotes goal={goal} testIdPrefix="goal" className={styles.loadError} />
 
           <p className={styles.freshness} data-testid="goal-freshness">
-            {goalIsStale(goal.observedAt, goal.staleAfterMs, nowMs)
+            {readingIsStale(goal.observedAt, goal.staleAfterMs, nowMs)
               ? "读数已陈旧：以最新一次成功读取为准。"
               : `读数新鲜（观测于 ${goal.observedAt}）。`}
           </p>

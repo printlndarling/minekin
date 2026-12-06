@@ -5,6 +5,7 @@ import { KIN_STATE_LABELS } from "../domain/labels";
 import type { SessionPauseState, StopReport } from "../domain/model";
 import { useSessionController } from "../hooks/useSessionController";
 import { Panel } from "../components/Panel";
+import { readingIsStale } from "../lib/format";
 import styles from "./sessionControl.module.css";
 
 const STOP_NOTICE =
@@ -31,12 +32,6 @@ const PAUSE_STATE_LABELS: Record<SessionPauseState, string> = {
 
 function pids(list: readonly number[]): string {
   return list.length === 0 ? "无" : list.join(", ");
-}
-
-function sessionIsStale(observedAt: string, staleAfterMs: number, nowMs: number): boolean {
-  const at = Date.parse(observedAt);
-  if (Number.isNaN(at)) return false;
-  return at + staleAfterMs < nowMs;
 }
 
 /**
@@ -110,7 +105,7 @@ export function SessionControlPanel({
           </dl>
 
           <p className={styles.freshness} data-testid="session-freshness">
-            {sessionIsStale(session.observedAt, session.staleAfterMs, nowMs)
+            {readingIsStale(session.observedAt, session.staleAfterMs, nowMs)
               ? "读数已陈旧：停止以最新一次成功读取为准。"
               : `读数新鲜（观测于 ${session.observedAt}）。`}
           </p>

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { formatSpan } from "./format";
+import { formatSpan, readingIsStale } from "./format";
+
+describe("readingIsStale", () => {
+  it("按观测时间与窗口判断新鲜，时间读不出来时按陈旧处理", () => {
+    const now = Date.parse("2026-12-06T00:00:10Z");
+    expect(readingIsStale("2026-12-06T00:00:05Z", 8_000, now)).toBe(false);
+    expect(readingIsStale("2026-12-06T00:00:00Z", 8_000, now)).toBe(true);
+    expect(readingIsStale("不是时间", 8_000, now)).toBe(true);
+  });
+});
 
 describe("formatSpan", () => {
   it("秒级窗口按秒说，不给时间戳", () => {
