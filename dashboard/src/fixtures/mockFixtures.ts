@@ -752,8 +752,11 @@ export function buildMockGoal(
   fields: Record<string, ConfigValue> = mockConfigInitialFields(scenario),
 ): Record<string, unknown> {
   const base = {
-    schemaVersion: "kin-dashboard-goal/1.0.0",
+    schemaVersion: "kin-dashboard-goal/1.1.0",
     loadError: null,
+    environmentError: null,
+    goalError: null,
+    fieldsFromEnvironment: [],
     csrfToken: MOCK_IDENTITY_CSRF,
     observedAt: iso(nowMs),
     staleAfterMs: 8_000,
@@ -840,7 +843,7 @@ export function buildMockRecipeCoverage(scenario: MockScenarioId, nowMs: number)
 export function buildMockMemory(nowMs: number): Record<string, unknown> {
   const observed = iso(nowMs);
   return {
-    schemaVersion: "kin-dashboard-memory/1.0.0",
+    schemaVersion: "kin-dashboard-memory/1.1.0",
     observedAt: observed,
     staleAfterMs: 8_000,
     commitments: {
@@ -933,9 +936,10 @@ export function buildMockMemory(nowMs: number): Record<string, unknown> {
       ],
     },
     goalAnchor: {
-      kind: "saved_goal",
+      kind: "launch_goal",
       state: "configured",
       productId: "minecraft:wooden_pickaxe",
+      source: "config",
     },
     goalHistory: {
       retriever_version: "goal-history-v1",

@@ -4,7 +4,7 @@ import { isKnown, type Signal } from "../domain/signals";
 import { useGoalRead } from "../hooks/useGoalController";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
-import { boundaryCopy, goalIsStale } from "./GoalPanel";
+import { boundaryCopy, GoalErrorNotes, goalIsStale, goalSourceNote } from "./GoalPanel";
 import { emptyText, memoryIsStale, statusLabel } from "./MemoryPanel";
 import styles from "./mind.module.css";
 
@@ -47,7 +47,7 @@ export function MindGoalPanel({
   return (
     <Panel
       title="心智 · 当前目标"
-      note="这是下次运行要用的已存目标，不是实时进度；完整里程碑与合成计划在任务页。"
+      note="这是下次运行会使用的目标，不是实时进度；完整里程碑与合成计划在任务页。"
       testId="panel-mind-goal"
     >
       {isLoading && goal === null ? (
@@ -70,16 +70,14 @@ export function MindGoalPanel({
               : `读数新鲜（观测于 ${goal.observedAt}）。`}
           </p>
 
-          {goal.loadError !== null ? (
-            <p className={styles.readFailure} data-testid="mind-goal-load-error">
-              已存目标无法解析：{goal.loadError}。这里按空状态呈现。
-            </p>
-          ) : null}
+          <GoalErrorNotes goal={goal} testIdPrefix="mind-goal" className={styles.readFailure} />
 
           {goal.configured === false ? (
-            <p className={styles.empty} data-testid="mind-goal-empty">
-              尚未设置目标。在配置页填写产物、数量、来源物品与说明并保存后，这里会显示当前目标。
-            </p>
+            goal.loadError === null && goal.environmentError === null && goal.goalError === null ? (
+              <p className={styles.empty} data-testid="mind-goal-empty">
+                还没有可用的目标产物。配置页保存的目标会在下次运行使用；启动环境里设置的目标项优先。
+              </p>
+            ) : null
           ) : (
             <>
               <p className={styles.direction} data-testid="mind-goal-direction">
@@ -109,6 +107,12 @@ export function MindGoalPanel({
               </p>
             </>
           )}
+
+          {goalSourceNote(goal) !== "" ? (
+            <p className={styles.note} data-testid="mind-goal-source-note">
+              {goalSourceNote(goal)}
+            </p>
+          ) : null}
         </>
       )}
     </Panel>

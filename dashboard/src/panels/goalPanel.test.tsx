@@ -33,6 +33,7 @@ describe("任务面板：投影已保存的目标", () => {
     const plan = await screen.findByTestId("goal-plan");
     expect(plan).toHaveTextContent("minecraft:crafting_table");
     expect(screen.getByTestId("goal-step-minecraft:oak_planks")).toHaveTextContent("9");
+    expect(screen.getByTestId("goal-source-note")).toHaveTextContent("启动环境没有覆盖其中任何一项");
     expect(screen.queryByTestId("goal-boundary")).toBeNull();
 
     // 页面不含 CSRF，也不含编造的已完成数量。
@@ -71,6 +72,9 @@ describe("任务面板：投影已保存的目标", () => {
             ],
             precondition: null,
             loadError: null,
+            environmentError: null,
+            goalError: null,
+            fieldsFromEnvironment: [],
             csrfToken: "a-live-csrf-token",
             observedAt: new Date().toISOString(),
             staleAfterMs: 8000,
@@ -136,6 +140,9 @@ describe("任务面板：失败与覆盖边界", () => {
             plan: null,
             precondition: "CRAFT_RECIPE_UNAVAILABLE",
             loadError: null,
+            environmentError: null,
+            goalError: null,
+            fieldsFromEnvironment: [],
             csrfToken: "a-live-csrf-token",
             observedAt: new Date().toISOString(),
             staleAfterMs: 8000,
@@ -159,6 +166,229 @@ describe("任务面板：失败与覆盖边界", () => {
       // The token rode the wire; the seam and the panel both keep it out of the DOM.
       expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
       expect(document.body).not.toHaveTextContent("a-live-csrf-token");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("启动环境覆盖了目标项时，页面说明是哪几项来自启动环境", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/goal")) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: GOAL_SCHEMA_VERSION,
+            configured: true,
+            milestone: {
+              product_id: "minecraft:wooden_pickaxe",
+              quantity: 1,
+              source_item_id: "minecraft:oak_log",
+              direction: "先挖木头，再合成木镐",
+            },
+            plan: [
+              {
+                product_id: "minecraft:wooden_pickaxe",
+                required_total: 1,
+                materials: [{ item_id: "minecraft:oak_planks", count: 3 }],
+              },
+            ],
+            precondition: null,
+            loadError: null,
+            environmentError: null,
+            goalError: null,
+            fieldsFromEnvironment: ["goal_product_id"],
+            csrfToken: "a-live-csrf-token",
+            observedAt: new Date().toISOString(),
+            staleAfterMs: 8000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="task"
+        />,
+      );
+      const note = await screen.findByTestId("goal-source-note");
+      expect(note).toHaveTextContent("产物");
+      expect(note).toHaveTextContent("启动环境");
+      expect(note).toHaveTextContent("配置页只改保存的设置");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("环境只写了数量、凑不成目标时，说明写了哪一项，不重复一句没有目标", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/goal")) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: GOAL_SCHEMA_VERSION,
+            configured: false,
+            milestone: null,
+            plan: null,
+            precondition: null,
+            loadError: null,
+            environmentError: null,
+            goalError: null,
+            fieldsFromEnvironment: ["goal_quantity"],
+            csrfToken: "a-live-csrf-token",
+            observedAt: new Date().toISOString(),
+            staleAfterMs: 8000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="task"
+        />,
+      );
+      expect(await screen.findByTestId("goal-empty")).toHaveTextContent("还没有可用的目标产物");
+      const note = await screen.findByTestId("goal-source-note");
+      expect(note).toHaveTextContent("启动环境写了数量");
+      expect(note).toHaveTextContent("没有可用的目标产物");
+      expect(note).not.toHaveTextContent("启动环境和保存设置都没有");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("启动环境文件读不出来时具名报错，不显示「尚未设置目标」", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/goal")) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: GOAL_SCHEMA_VERSION,
+            configured: false,
+            milestone: null,
+            plan: null,
+            precondition: null,
+            loadError: null,
+            environmentError: "启动环境文件读不出来",
+            goalError: null,
+            fieldsFromEnvironment: ["goal_product_id"],
+            csrfToken: "a-live-csrf-token",
+            observedAt: new Date().toISOString(),
+            staleAfterMs: 8000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="task"
+        />,
+      );
+      const error = await screen.findByTestId("goal-environment-error");
+      expect(error).toHaveTextContent("启动环境文件读不出来");
+      expect(screen.queryByTestId("goal-empty")).toBeNull();
+      expect(screen.queryByTestId("goal-milestone")).toBeNull();
+      expect(screen.queryByTestId("goal-source-note")).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("保存设置读不出来时显示自己的错误，不把它说成没有目标", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/goal")) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: GOAL_SCHEMA_VERSION,
+            configured: false,
+            milestone: null,
+            plan: null,
+            precondition: null,
+            loadError: "保存设置不是有效的 JSON",
+            environmentError: null,
+            goalError: null,
+            fieldsFromEnvironment: [],
+            csrfToken: "a-live-csrf-token",
+            observedAt: new Date().toISOString(),
+            staleAfterMs: 8000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="task"
+        />,
+      );
+      const error = await screen.findByTestId("goal-load-error");
+      expect(error).toHaveTextContent("保存设置不是有效的 JSON");
+      expect(screen.queryByTestId("goal-empty")).toBeNull();
+      expect(screen.queryByTestId("goal-milestone")).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("合并后的目标被拒绝时显示拒绝原因，不显示空目标", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/goal")) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: GOAL_SCHEMA_VERSION,
+            configured: false,
+            milestone: null,
+            plan: null,
+            precondition: null,
+            loadError: null,
+            environmentError: null,
+            goalError: "MINEKIN_GOAL_PRODUCT 不是游戏里的物品 id",
+            fieldsFromEnvironment: ["goal_product_id"],
+            csrfToken: "a-live-csrf-token",
+            observedAt: new Date().toISOString(),
+            staleAfterMs: 8000,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="task"
+        />,
+      );
+      const error = await screen.findByTestId("goal-goal-error");
+      expect(error).toHaveTextContent("MINEKIN_GOAL_PRODUCT");
+      expect(screen.queryByTestId("goal-empty")).toBeNull();
+      expect(screen.queryByTestId("goal-milestone")).toBeNull();
     } finally {
       globalThis.fetch = original;
     }

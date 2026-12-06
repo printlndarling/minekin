@@ -49,9 +49,29 @@ from minekin_core.adapters.sqlite.session_log import (
 from minekin_core.application.ports.clock import FakeClock
 from minekin_core.cli.status import ClientSummary, LedgerSummary, ObservedState, StatusReport
 from minekin_core.domain.events import EventSource, TrustClass
+from minekin_core.domain.goal_spec import (
+    GOAL_DIRECTION_VARIABLE,
+    GOAL_PRODUCT_VARIABLE,
+    GOAL_QUANTITY_VARIABLE,
+    GOAL_SOURCE_ITEM_VARIABLE,
+)
 from minekin_core.domain.operator_config import OperatorConfig, config_path, save_operator_config
 
 _TIMEOUT = 10
+
+
+@pytest.fixture(autouse=True)
+def _empty_launch_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The anchor now follows the launch environment, so no test may inherit one."""
+
+    for name in (
+        GOAL_PRODUCT_VARIABLE,
+        GOAL_QUANTITY_VARIABLE,
+        GOAL_SOURCE_ITEM_VARIABLE,
+        GOAL_DIRECTION_VARIABLE,
+        "MINEKIN_ENV_FILE",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 def _save(root: Path, *, revision: int = 0, host: str = "127.0.0.1", port: int = 25566) -> None:
@@ -126,6 +146,12 @@ def _goal_step(
 
 def _save_goal(root: Path, product_id: str) -> None:
     save_operator_config(root, OperatorConfig(goal_product_id=product_id))
+
+
+def _env_file(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "launch.env"
+    path.write_text(body, encoding="utf-8")
+    return path
 
 
 def _status(*, session_id: str | None, liveness: Liveness, state: ObservedState) -> StatusReport:
@@ -405,9 +431,10 @@ def test_the_goal_history_is_carried_for_the_saved_goal_product(
 ) -> None:
     """What this goal was recently tried for, anchored by the product the step wrote.
 
-    The anchor is the saved goal's product, not a skill name or a guess from a
-    reason. Each record says which fact linked it to the goal, so an old label
-    is not read with the same weight as a step that made the product.
+    The anchor is the goal the next run would use (the saved one here), not a
+    skill name or a guess from a reason. Each record says which fact linked it to
+    the goal, so an old label is not read with the same weight as a step that
+    made the product.
     """
 
     seed_kin(tmp_path)
@@ -437,9 +464,10 @@ def test_the_goal_history_is_carried_for_the_saved_goal_product(
     document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
 
     assert document["goalAnchor"] == {
-        "kind": "saved_goal",
+        "kind": "launch_goal",
         "state": "configured",
         "productId": product,
+        "source": "config",
     }
     packet = _packet(document, "goalHistory")
     assert packet["retriever_version"] == "goal-history-v1"
@@ -479,9 +507,10 @@ def test_without_a_saved_goal_the_history_names_the_missing_anchor(
     document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
 
     assert document["goalAnchor"] == {
-        "kind": "saved_goal",
+        "kind": "launch_goal",
         "state": "not_configured",
         "productId": "",
+        "source": "none",
     }
     packet = _packet(document, "goalHistory")
     assert packet["status"] == "no_anchor"
@@ -509,12 +538,80 @@ def test_an_unreadable_saved_goal_is_named_and_carries_no_anchor(
     document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
 
     assert document["goalAnchor"] == {
-        "kind": "saved_goal",
+        "kind": "launch_goal",
         "state": "unreadable",
         "productId": "",
+        "source": "none",
     }
     assert _packet(document, "goalHistory")["status"] == "no_anchor"
     assert _packet(document, "goalHistory")["records"] == []
+
+
+def test_the_goal_anchor_follows_the_environment_goal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """History is searched for the goal the next run would use.
+
+    The saved document names one product and the env file another. A run would
+    work toward the environment's product, so the memory page must search for
+    that one; using the saved product here would show attempts at a goal the Kin
+    will not be pursuing.
+    """
+
+    seed_kin(tmp_path)
+    saved_product = "minecraft:wooden_pickaxe"
+    environment_product = "minecraft:crafting_table"
+    _save_goal(tmp_path, saved_product)
+    path = _env_file(tmp_path, f"{GOAL_PRODUCT_VARIABLE}={environment_product}\n")
+    monkeypatch.setenv("MINEKIN_ENV_FILE", str(path))
+    _goal_step(tmp_path, run_id="old-run", product_id=environment_product)
+    _goal_step(tmp_path, run_id="old-run", product_id=saved_product)
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=None, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    assert document["goalAnchor"] == {
+        "kind": "launch_goal",
+        "state": "configured",
+        "productId": environment_product,
+        "source": "environment",
+    }
+    packet = _packet(document, "goalHistory")
+    assert packet["anchor"] == {"kind": "goal_scope", "value": environment_product}
+    assert [row["product_id"] for row in _records(packet)] == [environment_product]
+
+
+def test_a_goal_a_launch_would_refuse_leaves_no_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An invalid environment goal is `unreadable`, not "no goal was saved".
+
+    The goal page reports the refusal in its own words. This page only needs to
+    say it cannot name a product to search, and it must not fall back to the
+    saved product that the rejected environment value outranks.
+    """
+
+    seed_kin(tmp_path)
+    _save_goal(tmp_path, "minecraft:wooden_pickaxe")
+    path = _env_file(tmp_path, f"{GOAL_PRODUCT_VARIABLE}=Not An Id\n")
+    monkeypatch.setenv("MINEKIN_ENV_FILE", str(path))
+    monkeypatch.setattr(
+        "gateway.memory_read.read_status",
+        _status_reader(session_id=None, liveness=Liveness.GONE, state=ObservedState.IDLE),
+    )
+
+    document = memory_read(tmp_path, kin_selector=None, clock=FakeClock())
+
+    assert document["goalAnchor"] == {
+        "kind": "launch_goal",
+        "state": "unreadable",
+        "productId": "",
+        "source": "none",
+    }
+    assert _packet(document, "goalHistory")["status"] == "no_anchor"
 
 
 def test_the_active_run_is_not_counted_as_goal_history(
@@ -571,7 +668,12 @@ def test_the_memory_route_serves_the_packets_over_http(base_url: str) -> None:
     assert "beliefs" in document
     assert document["places"]["status"] == "world_unknown"
     assert document["lastSession"]["status"] == "not_retrieved"
-    assert document["goalAnchor"]["state"] == "not_configured"
+    assert document["goalAnchor"] == {
+        "kind": "launch_goal",
+        "state": "not_configured",
+        "productId": "",
+        "source": "none",
+    }
     assert document["goalHistory"]["status"] == "no_anchor"
     assert document["activeRunExcluded"] is False
     assert "csrfToken" not in document

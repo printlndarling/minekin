@@ -2,9 +2,9 @@
 
 The materialized memories already have deterministic readers — unfinished
 commitments from slice B, the beliefs of each account from slice C, the places
-earlier runs concluded at, the steps recently tried for the saved goal, and the
-lifecycle record of the last session — but until now only the mind consumed
-them, one request at a time. An operator had no way to see what the Kin carries
+earlier runs concluded at, the steps recently tried for the goal a launch would
+use, and the lifecycle record of the last session — but until now only the mind
+consumed them, one request at a time. An operator had no way to see what the Kin carries
 between sessions. This read composes those packets for the Dashboard and adds no
 judgment of its own: no summary, no inferred relationship, no "probably" row.
 
@@ -13,9 +13,10 @@ The honesty it must keep is the packets' own. Each carries its `status`,
 rather than as "the Kin remembers nothing", and a belief stays labeled as the
 Kin's own past conclusion rather than a fact about a player. Places are scoped to
 the saved server target's profile name and keep the reader's own warning that a
-profile is not a save key. Goal history is anchored on the saved goal's product,
-and its anchor member separates "no goal saved" from "the saved document could
-not be read". The last-session and goal-history packets exclude the run an
+profile is not a save key. Goal history is anchored on the goal the next launch
+would use, and its anchor member says whether the environment or the saved
+document supplied that product, and separates "no goal saved" from "a goal was
+set but cannot be read or used". The last-session and goal-history packets exclude the run an
 observed live client belongs to: that run is the present, not the past. When the
 host cannot prove a client alive, nothing is excluded, because hiding the newest
 recorded run on a maybe is how the session whose input facts matter would go
@@ -29,9 +30,10 @@ from __future__ import annotations
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import Any, Final
 
 from gateway import server_config
+from gateway.effective_goal import effective_goal
 from gateway.readmodel import STALE_AFTER_MS
 from minekin_core.adapters.launcher.orphans import Liveness
 from minekin_core.adapters.sqlite.belief_history import read_recent_beliefs
@@ -44,12 +46,11 @@ from minekin_core.application.ports.clock import Clock
 from minekin_core.cli.session import database_for, select_kin
 from minekin_core.cli.status import StatusReport, read_status
 from minekin_core.domain.errors import MinekinError
-from minekin_core.domain.operator_config import load_operator_config
 
 #: The read that shows the Kin's recorded intentions and its conclusions about people.
 MEMORY_PATH: Final = "/api/v1/dashboard/memory"
 
-SCHEMA: Final = "kin-dashboard-memory/1.0.0"
+SCHEMA: Final = "kin-dashboard-memory/1.1.0"
 
 #: The same reference shape every ledger reader admits, so a malformed column
 #: cannot become an exclusion the reader would then trust.
@@ -90,28 +91,30 @@ def active_run_id(database: Path, *, kin_id: str, status: StatusReport) -> str:
     return run_id if isinstance(run_id, str) and _RUN_ID.fullmatch(run_id) else ""
 
 
-def saved_goal_anchor(root: Path) -> dict[str, str]:
-    """The saved goal product this read anchors on, and whether it could be read.
+def launch_goal_anchor(root: Path) -> dict[str, str]:
+    """The goal product this read searches for, and where the next launch would get it.
 
-    The product comes from the saved goal document the goal page projects, not
-    from the environment of the Gateway process. A document that cannot be
-    parsed is reported as `unreadable`, not as an empty anchor: "no goal was
-    saved" and "the saved goal could not be read" are different facts, and the
-    recall itself can only answer `no_anchor` for both.
+    The product is the one a managed launch would use, not merely the one the
+    saved document names: the shell and the env file outrank the document there,
+    so the same resolution has to answer here or this page would search for a
+    goal the run will not pursue. `source` says whether the environment or the
+    saved document supplied it. A document or env file that cannot be read, and
+    values a launch would refuse, read as `unreadable`: "no goal was set" and "a
+    goal was set but cannot be used" are different facts, and the recall itself
+    can only answer `no_anchor` for both.
     """
 
-    base = {"kind": "saved_goal", "state": "unreadable", "productId": ""}
-    try:
-        config = load_operator_config(root)
-    except (MinekinError, OSError):
-        return base
-    raw_fields = config.as_document()["fields"]
-    assert isinstance(raw_fields, dict)  # the document's own shape; runtime guard
-    fields = cast("dict[str, Any]", raw_fields)  # narrowed for the projection
-    product = str(fields.get("goal_product_id", ""))
-    if not product:
-        return {**base, "state": "not_configured"}
-    return {**base, "state": "configured", "productId": product}
+    goal = effective_goal(root)
+    if goal.milestone is None:
+        state = "unreadable" if goal.unreadable else "not_configured"
+        return {"kind": "launch_goal", "state": state, "productId": "", "source": "none"}
+    source = "environment" if "goal_product_id" in goal.fields_from_environment else "config"
+    return {
+        "kind": "launch_goal",
+        "state": "configured",
+        "productId": goal.milestone.product_id,
+        "source": source,
+    }
 
 
 def memory_read(root: Path, *, kin_selector: str | None, clock: Clock) -> dict[str, Any]:
@@ -122,8 +125,9 @@ def memory_read(root: Path, *, kin_selector: str | None, clock: Clock) -> dict[s
     `records_omitted_within_scan` and `skipped_unreadable` the mind would. The
     place packet is scoped with the saved target's profile name: an unsaved or
     unreadable target is `world_unknown`, and no coordinate is carried. Goal
-    history is scoped with the saved goal's product; its anchor member says
-    whether that document was configured or unreadable. The last-session packet
+    history is scoped with the goal the next launch would use; its anchor member
+    says whether the environment or the saved document supplied that product, or
+    why no product can be named. The last-session packet
     keeps the reader's lifecycle record only; its skill experiences member would
     duplicate the identity read's own projection. The one `activeRunExcluded`
     flag covers both packets, because one proven run is what both subtract.
@@ -143,7 +147,7 @@ def memory_read(root: Path, *, kin_selector: str | None, clock: Clock) -> dict[s
         current_server_profile_id=server_config.saved_profile_id(root),
     )
     last_session.pop("skill_experiences", None)
-    anchor = saved_goal_anchor(root)
+    anchor = launch_goal_anchor(root)
     return {
         "schemaVersion": SCHEMA,
         "observedAt": clock.utc_now().isoformat(),

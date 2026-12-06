@@ -16,6 +16,9 @@ function doc(over: Record<string, unknown>): Record<string, unknown> {
   return {
     schemaVersion: GOAL_SCHEMA_VERSION,
     loadError: null,
+    environmentError: null,
+    goalError: null,
+    fieldsFromEnvironment: [],
     observedAt: "2026-10-01T00:00:00+00:00",
     staleAfterMs: 8_000,
     ...over,
@@ -131,6 +134,109 @@ describe("decodeGoalPayload：整份解码", () => {
   it("非 object 载荷：整份拒解而不是崩溃", () => {
     expect(decodeGoalPayload(null).ok).toBe(false);
     expect(decodeGoalPayload([]).ok).toBe(false);
+  });
+
+  it("启动环境覆盖的字段随目标一起解码，页面才能说清目标来自哪里", () => {
+    const decoded = decodeGoalPayload(
+      doc({
+        configured: true,
+        milestone: {
+          product_id: "minecraft:wooden_pickaxe",
+          quantity: 1,
+          source_item_id: "minecraft:oak_log",
+          direction: "先挖木头，再合成木镐",
+        },
+        plan: [{ product_id: "minecraft:wooden_pickaxe", required_total: 1, materials: [{ item_id: "minecraft:oak_planks", count: 3 }] }],
+        precondition: null,
+        fieldsFromEnvironment: ["goal_product_id", "goal_quantity"],
+      }),
+    );
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.goal.fieldsFromEnvironment).toEqual(["goal_product_id", "goal_quantity"]);
+  });
+
+  it("读取错误各占一个成员，未配置时保持全空的投影", () => {
+    const decoded = decodeGoalPayload(
+      doc({
+        configured: false,
+        milestone: null,
+        plan: null,
+        precondition: null,
+        environmentError: "启动环境文件读不出来",
+        fieldsFromEnvironment: ["goal_product_id"],
+      }),
+    );
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.goal.environmentError).toBe("启动环境文件读不出来");
+    expect(decoded.goal.loadError).toBeNull();
+    expect(decoded.goal.goalError).toBeNull();
+    expect(decoded.goal.configured).toBe(false);
+  });
+
+  it("有读取错误却同时给出已配置目标：整份拒解", () => {
+    const decoded = decodeGoalPayload(
+      doc({
+        configured: true,
+        milestone: {
+          product_id: "minecraft:stick",
+          quantity: 1,
+          source_item_id: "",
+          direction: "x",
+        },
+        plan: [{ product_id: "minecraft:stick", required_total: 1, materials: [] }],
+        precondition: null,
+        goalError: "MINEKIN_GOAL_QUANTITY 不是整数",
+      }),
+    );
+    expect(decoded.ok).toBe(false);
+  });
+
+  it("两种读取错误同时出现：整份拒解，不替操作者挑一个", () => {
+    const decoded = decodeGoalPayload(
+      doc({
+        configured: false,
+        milestone: null,
+        plan: null,
+        precondition: null,
+        loadError: "保存设置读不出来",
+        goalError: "目标无法使用",
+      }),
+    );
+    expect(decoded.ok).toBe(false);
+    if (decoded.ok) return;
+    expect(decoded.issues.join("；")).toContain("至多一个");
+  });
+
+  it("未知或重复的启动环境字段名：整份拒解", () => {
+    const unknown = decodeGoalPayload(
+      doc({
+        configured: false,
+        milestone: null,
+        plan: null,
+        precondition: null,
+        fieldsFromEnvironment: ["goal_product"],
+      }),
+    );
+    expect(unknown.ok).toBe(false);
+
+    const duplicate = decodeGoalPayload(
+      doc({
+        configured: false,
+        milestone: null,
+        plan: null,
+        precondition: null,
+        fieldsFromEnvironment: ["goal_product_id", "goal_product_id"],
+      }),
+    );
+    expect(duplicate.ok).toBe(false);
+  });
+
+  it("缺 fieldsFromEnvironment：整份拒解", () => {
+    const payload = doc({ configured: false, milestone: null, plan: null, precondition: null });
+    delete payload.fieldsFromEnvironment;
+    expect(decodeGoalPayload(payload).ok).toBe(false);
   });
 
   it("CSRF 令牌只在导线上，解码后的模型里没有它", () => {

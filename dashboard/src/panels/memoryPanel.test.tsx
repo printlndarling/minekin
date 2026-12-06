@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { App } from "../App";
 import type { DashboardConfig } from "../adapters/config";
 import { MEMORY_SCHEMA_VERSION } from "../domain/model";
+import { buildMockMemory } from "../fixtures/mockFixtures";
 
 /**
  * The 记忆 page through the shell the operator uses. These readings prove the
@@ -47,6 +48,7 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     const goalHistory = screen.getByTestId("memory-goal-history");
     expect(goalHistory).toHaveTextContent("这个目标最近的尝试");
     expect(goalHistory).toHaveTextContent("minecraft:wooden_pickaxe");
+    expect(goalHistory).toHaveTextContent("保存设置里的目标产物");
     expect(goalHistory).toHaveTextContent("craft_take_result");
     expect(goalHistory).toHaveTextContent("不是当前世界");
     expect(goalHistory).toHaveTextContent("不是动作许可");
@@ -63,6 +65,36 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     // 这一页没有任何写入控件：导航在面板之外，内存行只由 Core 的判定点写入。
     expect(within(panel).queryAllByRole("button")).toEqual([]);
     expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
+  });
+
+  it("目标产物来自启动环境时，记忆页写明查找锚点的来源", async () => {
+    const original = globalThis.fetch;
+    const memory = buildMockMemory(Date.now());
+    (memory.goalAnchor as Record<string, unknown>).source = "environment";
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/memory")) {
+        return new Response(JSON.stringify(memory), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    try {
+      render(
+        <App
+          config={{ adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: "http://127.0.0.1:8000", latencyMs: 0 }}
+          initialPage="memory"
+        />,
+      );
+      expect(await screen.findByTestId("memory-goal-history-anchor")).toHaveTextContent(
+        "启动环境里的目标产物 minecraft:wooden_pickaxe",
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   it("空账本说成「还没有可读的记录」，不冒充 Kin 不记得任何人", async () => {

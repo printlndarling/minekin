@@ -20,6 +20,7 @@ from minekin_core.domain.operator_config import (
     OperatorConfig,
     apply_operator_config,
     config_path,
+    launch_environment,
     load_operator_config,
     save_operator_config,
 )
@@ -163,6 +164,85 @@ def test_to_environment_uses_the_readers_own_variable_names() -> None:
     env = _full_config().to_environment()
     assert env["MINEKIN_MODEL_BASE_URL"] == "https://example.test/v1"
     assert env["MINEKIN_GOAL_SOURCE_ITEM"] == "minecraft:oak_log"
+
+
+# ------------------------------------------------- the environment one managed launch would use
+
+
+def test_a_launch_environment_fills_from_shell_then_file_then_saved_document(
+    tmp_path: Path,
+) -> None:
+    """One shape for the launch and for every read that describes it.
+
+    The shell's own name wins over the file, the file wins over the saved document,
+    and a name in none of them is simply absent. Each name keeps the source it came
+    from, so a page can say where the goal it shows was set.
+    """
+
+    save_operator_config(
+        tmp_path,
+        OperatorConfig(
+            model_name="saved-model",
+            goal_product_id="minecraft:stick",
+            goal_source_item_id="minecraft:oak_log",
+        ),
+    )
+    env_file = tmp_path / "launch.env"
+    env_file.write_text("MINEKIN_MODEL=file-model\nMINEKIN_GOAL_QUANTITY=4\n", encoding="utf-8")
+    base = {
+        "MINEKIN_ENV_FILE": str(env_file),
+        "MINEKIN_GOAL_PRODUCT": "minecraft:wooden_pickaxe",
+    }
+
+    launch = launch_environment(tmp_path, base=base)
+
+    assert launch.error is None
+    assert launch.environment["MINEKIN_GOAL_PRODUCT"] == "minecraft:wooden_pickaxe"
+    assert launch.environment["MINEKIN_GOAL_QUANTITY"] == "4"
+    assert launch.environment["MINEKIN_MODEL"] == "file-model"
+    assert launch.environment["MINEKIN_GOAL_SOURCE_ITEM"] == "minecraft:oak_log"
+    assert launch.origin("MINEKIN_GOAL_PRODUCT") == "shell"
+    assert launch.origin("MINEKIN_GOAL_QUANTITY") == "file"
+    assert launch.origin("MINEKIN_MODEL") == "file"
+    assert launch.origin("MINEKIN_GOAL_SOURCE_ITEM") == "config"
+    assert launch.origin("MINEKIN_GOAL_DIRECTION") == "default"
+    assert launch.from_file == ("MINEKIN_MODEL", "MINEKIN_GOAL_QUANTITY")
+    assert launch.from_config == ("MINEKIN_GOAL_SOURCE_ITEM",)
+    # The launch reads a copy; the caller's mapping is not the process environment
+    # and must not be changed by building it.
+    assert base == {
+        "MINEKIN_ENV_FILE": str(env_file),
+        "MINEKIN_GOAL_PRODUCT": "minecraft:wooden_pickaxe",
+    }
+
+
+def test_an_unreadable_environment_file_is_reported_against_that_file(tmp_path: Path) -> None:
+    env_file = tmp_path / "launch.env"
+    env_file.write_bytes(b"\xff\xfe")
+
+    launch = launch_environment(tmp_path, base={"MINEKIN_ENV_FILE": str(env_file)})
+
+    assert launch.error_source == "environment_file"
+    assert isinstance(launch.error, UnicodeError)
+    assert launch.from_file == ()
+    assert launch.from_config == ()
+    assert launch.environment == {"MINEKIN_ENV_FILE": str(env_file)}
+
+
+def test_an_unreadable_saved_document_is_reported_after_the_file_was_read(
+    tmp_path: Path,
+) -> None:
+    config_path(tmp_path).write_text("{ not json", encoding="utf-8")
+    env_file = tmp_path / "launch.env"
+    env_file.write_text("MINEKIN_GOAL_PRODUCT=minecraft:stick\n", encoding="utf-8")
+
+    launch = launch_environment(tmp_path, base={"MINEKIN_ENV_FILE": str(env_file)})
+
+    assert launch.error_source == "saved_config"
+    assert isinstance(launch.error, MinekinError)
+    assert launch.environment["MINEKIN_GOAL_PRODUCT"] == "minecraft:stick"
+    assert launch.from_file == ("MINEKIN_GOAL_PRODUCT",)
+    assert launch.from_config == ()
 
 
 # --------------------------------------------------------------------- the decision policy field

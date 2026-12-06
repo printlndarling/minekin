@@ -42,12 +42,12 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
-from minekin_core.config import LOCAL_ENV_NAME_PATTERN
+from minekin_core.config import LOCAL_ENV_NAME_PATTERN, load_local_environment
 from minekin_core.domain.decision_policy import DECISION_POLICY_VARIABLE, KNOWN_POLICIES
 from minekin_core.domain.errors import ErrorCategory, MinekinError, Retryability
 from minekin_core.domain.goal_spec import (
@@ -442,3 +442,60 @@ def apply_operator_config(
         source[name] = value
         applied.append(name)
     return tuple(applied)
+
+
+@dataclass(frozen=True, slots=True)
+class LaunchEnvironment:
+    """The environment one managed launch would use, and where each name came from.
+
+    Three sources fill it in order: the shell's own environment, the local env
+    file, and the saved operator document. Each fills only the names the sources
+    before it left absent, so the same precedence is visible to the launch and to
+    every read that describes it. A read cannot report a different goal than the
+    run would use without this being the one place the two disagree.
+
+    An unreadable file or document is returned as `error` rather than raised. The
+    launch re-raises it where it would have failed anyway; a read reports it
+    against `error_source` (`environment_file` or `saved_config`) and does not
+    pretend the missing source said nothing.
+    """
+
+    environment: dict[str, str]
+    from_shell: frozenset[str]
+    from_file: tuple[str, ...]
+    from_config: tuple[str, ...]
+    error_source: str = ""
+    error: MinekinError | OSError | UnicodeError | None = None
+
+    def origin(self, name: str) -> str:
+        """Which source supplied this name, or `default` when none of them did."""
+
+        if name in self.from_shell:
+            return "shell"
+        if name in self.from_file:
+            return "file"
+        if name in self.from_config:
+            return "config"
+        return "default"
+
+
+def launch_environment(root: Path, base: Mapping[str, str] | None = None) -> LaunchEnvironment:
+    """Build the environment a managed launch would use without touching the process's own.
+
+    `base` is the shell's mapping, and it defaults to the process environment. It
+    is copied first, so the file and document are layered onto the copy and the
+    caller's mapping stays as it was.
+    """
+
+    environment = dict(os.environ if base is None else base)
+    from_shell = frozenset(environment)
+    try:
+        from_file = load_local_environment(environment)
+    except (MinekinError, OSError, UnicodeError) as error:
+        return LaunchEnvironment(environment, from_shell, (), (), "environment_file", error)
+    try:
+        config = load_operator_config(root)
+    except (MinekinError, OSError) as error:
+        return LaunchEnvironment(environment, from_shell, from_file, (), "saved_config", error)
+    from_config = apply_operator_config(config, environment)
+    return LaunchEnvironment(environment, from_shell, from_file, from_config)
