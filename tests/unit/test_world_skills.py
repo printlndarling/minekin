@@ -4093,6 +4093,96 @@ def test_move_to_concludes_by_name_on_impossible_asks_and_an_unknown_position() 
     asyncio.run(scenario())
 
 
+def test_move_to_reports_where_the_body_stopped_when_the_window_runs_out() -> None:
+    """The live failure (run e65713c4…, target -1,-8) left a step count and a tick,
+    not where the body was or how far was left. A walk that runs out of window must
+    say both, so the next decision can tell 'still walking, too slow' from 'stuck'."""
+
+    async def scenario() -> None:
+        store = store_with(positioned(tick=100, x=5.0, z=0.0))
+        skills, sender = skill_with(store)
+        first_bearing, _ = angle_to_degrees(dx=-6.0, dy=0.0, dz=-8.0)
+        second_bearing, _ = angle_to_degrees(dx=-4.0, dy=0.0, dz=-6.0)
+        third_bearing, _ = angle_to_degrees(dx=-2.0, dy=0.0, dz=-4.0)
+        aims = [
+            positioned(tick=110, x=5.0, z=0.0, yaw=first_bearing),
+            positioned(tick=130, x=3.0, z=-2.0, yaw=second_bearing),
+            positioned(tick=150, x=1.0, z=-4.0, yaw=third_bearing),
+        ]
+        walks = [
+            positioned(tick=120, x=3.0, z=-2.0),
+            positioned(tick=140, x=1.0, z=-4.0),
+        ]
+        moves_sent = 0
+        aims_sent = 0
+        walks_admitted = 0
+
+        def answer(message_type: str) -> None:
+            nonlocal moves_sent, aims_sent, walks_admitted
+            if message_type == AIM_INPUT_TYPE:
+                if aims_sent < len(aims):
+                    assert store.admit(aims[aims_sent], ())
+                    aims_sent += 1
+                return
+            if message_type == MOVE_INPUT_TYPE:
+                moves_sent += 1
+                if moves_sent % 2 == 1 and walks_admitted < len(walks):
+                    assert store.admit(walks[walks_admitted], ())
+                    walks_admitted += 1
+
+        sender.on_send = answer
+        outcome = await skills.move_to(
+            x=-1.0, z=-8.0, authority=authority(), timeout_ns=4_000_000_000
+        )
+
+        assert outcome.result is ActionResultClass.UNKNOWN
+        assert outcome.reason == "MOVE_NOT_CONFIRMED"
+        assert outcome.details == {
+            "phase": "window_spent",
+            "target": "-1.00,-8.00",
+            "position": "1.00,-4.00",
+            "distance_blocks": "4.47",
+            "steps": "3",
+            "blocked_steps": "0",
+            "window_remaining_ms": "0",
+            "newest_checked_tick": "150",
+        }
+
+    asyncio.run(scenario())
+
+
+def test_move_to_reports_where_the_body_was_when_the_aim_never_arrives() -> None:
+    async def scenario() -> None:
+        store = store_with(positioned(tick=100, x=0.0, z=0.0))
+        skills, sender = skill_with(store)
+
+        first_aim = True
+
+        def answer(message_type: str) -> None:
+            nonlocal first_aim
+            if message_type == AIM_INPUT_TYPE and first_aim:
+                first_aim = False
+                assert store.admit(positioned(tick=110, x=0.0, z=0.0, yaw=90.0), ())
+
+        sender.on_send = answer
+        outcome = await skills.move_to(x=6.0, z=0.0, authority=authority(), timeout_ns=150_000_000)
+
+        assert outcome.result is ActionResultClass.UNKNOWN
+        assert outcome.reason == "NO_CONFIRMING_OBSERVATION"
+        assert outcome.details == {
+            "phase": "aim",
+            "target": "6.00,0.00",
+            "position": "0.00,0.00",
+            "distance_blocks": "6.00",
+            "steps": "0",
+            "blocked_steps": "0",
+            "window_remaining_ms": "0",
+            "newest_checked_tick": "110",
+        }
+
+    asyncio.run(scenario())
+
+
 def test_move_to_names_a_blocked_path_when_the_hop_does_not_free_it() -> None:
     """The blocked-step answer is the walks': a step that closes nothing hops
     once, and two blocked frames in a row conclude the move by name."""
@@ -4126,8 +4216,13 @@ def test_move_to_names_a_blocked_path_when_the_hop_does_not_free_it() -> None:
 
         assert outcome.result is ActionResultClass.UNKNOWN
         assert outcome.reason == "MOVE_PATH_BLOCKED"
+        assert outcome.details["phase"] == "blocked"
+        assert outcome.details["position"] == "0.00,0.00"
+        assert outcome.details["distance_blocks"] == "6.00"
         assert outcome.details["steps"] == "2"
+        assert outcome.details["blocked_steps"] == "2"
         assert outcome.details["jumps"] == "1"
+        assert int(outcome.details["window_remaining_ms"]) > 0
         moves = [message for kind, message in sender.sent if kind == MOVE_INPUT_TYPE]
         assert [message.jump for message in moves] == [  # type: ignore[attr-defined]
             False,
