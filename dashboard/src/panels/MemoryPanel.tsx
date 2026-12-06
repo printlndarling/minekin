@@ -4,10 +4,14 @@ import type {
   BeliefRecord,
   CommitmentMemory,
   CommitmentRecord,
+  InputRelease,
+  LastSessionMemory,
+  LastSessionStatus,
   MemoryPacketStatus,
   PlaceMemory,
   PlacePacketStatus,
   PlaceRecord,
+  RecordedSessionPhase,
 } from "../domain/model";
 import { useMemoryRead } from "../hooks/useMemoryController";
 import { Panel } from "../components/Panel";
@@ -43,7 +47,7 @@ export function MemoryPanel({
   return (
     <Panel
       title="记忆 · 承诺、信念与地点"
-      note="显示 Kin 在会话之间带着什么：未完成的承诺、对说过话的账号留下的结论，以及过去在哪些方块位置结束过步骤。三者都是历史记录，不是当前世界事实，也不是动作许可。"
+      note="显示 Kin 在会话之间带着什么：未完成的承诺、对说过话的账号留下的结论、过去在哪些方块位置结束过步骤，以及上一次会话写下的最后阶段。四者都是历史记录，不是当前世界事实，也不是动作许可。"
       testId="panel-memory"
     >
       {isLoading && memory === null ? (
@@ -112,6 +116,23 @@ export function MemoryPanel({
               </p>
             ) : (
               <PlacesSection packet={memory.places.value} />
+            )}
+          </section>
+
+          <section className={styles.section} data-testid="memory-last-session">
+            <h3 className={styles.sectionHead}>上次会话</h3>
+            <p className={styles.rule} data-testid="memory-last-session-rule">
+              这是账本里最近一次会话在结束前写下的最后阶段和输入释放事实。它是历史读数，不是当前会话状态，也不是继续动作的许可。
+            </p>
+            {"gap" in memory.lastSession ? (
+              <p className={styles.empty} data-testid="memory-last-session-gap">
+                {memory.lastSession.gap.reason}
+              </p>
+            ) : (
+              <LastSessionSection
+                packet={memory.lastSession.value}
+                activeRunExcluded={memory.lastSessionActiveRunExcluded}
+              />
             )}
           </section>
         </>
@@ -295,6 +316,143 @@ export function emptyPlaceText(status: PlacePacketStatus): string {
     case "ledger_unavailable":
       return "账本打不开，读不到地点记录。这不等于没有记录。";
   }
+}
+
+export function lastSessionStatusLabel(status: LastSessionStatus): string {
+  switch (status) {
+    case "found":
+      return "读到了记录";
+    case "not_retrieved":
+      return "账本里还没有会话记录";
+    case "invalid_record":
+      return "会话记录不可读";
+    case "ledger_missing":
+      return "账本不存在";
+    case "ledger_unavailable":
+      return "账本不可读";
+  }
+}
+
+export function lastSessionEmptyText(status: LastSessionStatus): string {
+  switch (status) {
+    case "found":
+      return "";
+    case "not_retrieved":
+      return "账本里还没有可读的会话记录。这不等于 Kin 没有启动过会话。";
+    case "invalid_record":
+      return "账本里有会话记录，但这一条连字段或摘要校验都过不了，不补造阶段或释放状态。";
+    case "ledger_missing":
+      return "账本文件不存在，读不到会话记录。这不等于没有记录。";
+    case "ledger_unavailable":
+      return "账本打不开，读不到会话记录。这不等于没有记录。";
+  }
+}
+
+export function sessionPhaseLabel(phase: RecordedSessionPhase): string {
+  switch (phase) {
+    case "STOPPED":
+      return "已停止";
+    case "PREPARING":
+      return "准备中";
+    case "STARTING_CLIENT":
+      return "正在启动客户端";
+    case "WAITING_BRIDGE":
+      return "等待客户端连接";
+    case "HANDSHAKING":
+      return "握手";
+    case "READY_MENU":
+      return "菜单就绪";
+    case "CONNECTING":
+      return "正在进入世界";
+    case "JOINED_UNVERIFIED":
+      return "已进入，未确认";
+    case "PLAYABLE":
+      return "可行动";
+    case "STOPPING":
+      return "正在停止";
+    case "FAILED":
+      return "失败";
+  }
+}
+
+export function inputReleaseText(release: InputRelease): string {
+  switch (release) {
+    case "nothing_held":
+      return "输入释放：这次运行没有授予过输入租约。";
+    case "released_recorded":
+      return "输入释放：账本记下了释放命令；客户端是否收到确认不在这条记录里。";
+    case "not_released":
+      return "输入释放：这次运行授予过输入租约，但没有记下释放；当时按住的键可能还按着。";
+    case "unknown":
+      return "输入释放：租约记录不完整，无法判断当时有没有按键被按住。";
+  }
+}
+
+function lastSessionWorldText(packet: LastSessionMemory): string {
+  const profile = packet.record?.serverProfileId ?? "";
+  switch (packet.currentWorldApplicability) {
+    case "same_profile":
+      return `与当前保存的服务器目标使用同一档案（档案名 ${profile}）。`;
+    case "different_profile":
+      return `上次会话连接的是另一个服务器档案（档案名 ${profile}）。`;
+    case "unknown":
+      return profile === ""
+        ? "这次会话没有记下服务器档案，无法与当前保存目标比较。"
+        : `上次会话的档案名是 ${profile}，当前没有保存目标，无法比较。`;
+  }
+}
+
+/**
+ * The last session's lifecycle record. The active-run line exists because the read
+ * subtracts the run an observed-live client belongs to; without it, a reader would
+ * wonder why the newest run is missing. The record still prints its own phase and
+ * release facts rather than a summary of them.
+ */
+function LastSessionSection({
+  packet,
+  activeRunExcluded,
+}: {
+  readonly packet: LastSessionMemory;
+  readonly activeRunExcluded: boolean;
+}) {
+  return (
+    <>
+      <p className={styles.counts} data-testid="memory-last-session-counts">
+        {lastSessionStatusLabel(packet.status)}。
+      </p>
+      {activeRunExcluded ? (
+        <p className={styles.note} data-testid="memory-last-session-active-run">
+          当前有客户端正在运行；这次读数排除了它所属的那次运行，所以下面显示的是再往前的一次记录。
+        </p>
+      ) : null}
+      {packet.record === null ? (
+        <p className={styles.empty} data-testid="memory-last-session-empty">
+          {lastSessionEmptyText(packet.status)}
+        </p>
+      ) : (
+        <>
+          <p className={styles.recordText} data-testid="memory-last-session-phase">
+            最后记录的阶段：<code>{packet.record.lastRecordedPhase}</code>（
+            {sessionPhaseLabel(packet.record.lastRecordedPhase)}）
+          </p>
+          <p className={styles.meta} data-testid="memory-last-session-release">
+            {inputReleaseText(packet.record.inputRelease)}
+          </p>
+          <p className={styles.meta}>
+            记录于 {packet.record.observedAtUtc} · 运行 {packet.record.runId ?? "未记录"}
+          </p>
+          <p className={styles.meta} data-testid="memory-last-session-world">
+            {lastSessionWorldText(packet)}
+          </p>
+          {packet.worldIdentity === "unconfirmed" ? (
+            <p className={styles.rule} data-testid="memory-last-session-identity">
+              同一档案不能说明是同一个存档；账本里没有能区分同一目标背后两个存档的事实。
+            </p>
+          ) : null}
+        </>
+      )}
+    </>
+  );
 }
 
 function PlaceRow({ record }: { readonly record: PlaceRecord }) {

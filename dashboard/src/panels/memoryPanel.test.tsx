@@ -44,6 +44,13 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     expect(spots).toHaveTextContent("不是 Kin 当前的位置");
     expect(spots).toHaveTextContent("不能说明是同一个存档");
 
+    const lastSession = screen.getByTestId("memory-last-session");
+    expect(lastSession).toHaveTextContent("上次会话");
+    expect(lastSession).toHaveTextContent("STOPPED");
+    expect(lastSession).toHaveTextContent("释放");
+    expect(lastSession).toHaveTextContent("不能说明是同一个存档");
+    expect(lastSession).toHaveTextContent("不是当前会话状态");
+
     expect(screen.getByTestId("memory-freshness")).toHaveTextContent("历史");
 
     // 这一页没有任何写入控件：导航在面板之外，内存行只由 Core 的判定点写入。
@@ -103,6 +110,8 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
       expect(screen.getByTestId("memory-commitments-empty")).toHaveTextContent("历史");
       // 旧字节没有地点包：缺口要具名，不能读成“没去过任何地方”。
       expect(await screen.findByTestId("memory-places-gap")).toHaveTextContent("未携带地点");
+      // 同样，旧字节没有上次会话成员时，不能说 Kin 没有会话。
+      expect(screen.getByTestId("memory-last-session-gap")).toHaveTextContent("未携带上次会话");
     } finally {
       globalThis.fetch = original;
     }
