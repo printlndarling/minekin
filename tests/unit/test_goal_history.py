@@ -44,6 +44,8 @@ def _step(
     source: str = "CORE",
     trust_class: str = "CORE",
     omit_product: bool = False,
+    survival_phase: object = None,
+    include_survival_phase: bool = False,
 ) -> None:
     del position_hint
     payload: dict[str, JsonValue] = {
@@ -54,6 +56,8 @@ def _step(
         "goal_product_id": goal_product_id,
         "goal": goal,
     }
+    if include_survival_phase:
+        payload["survival_phase"] = cast("JsonValue", survival_phase)
     if omit_product:
         # A step written before the product anchor existed has no key at all,
         # not an empty one; the two are different facts on the ledger.
@@ -127,6 +131,79 @@ def test_recall_returns_anchored_steps_newest_first_with_sources(tmp_path: Path)
     # The stick's step names another goal, so the query does not return it; the
     # omitted count is for rows that matched but did not fit the packet.
     assert packet["records_omitted_within_scan"] == 0
+
+
+def test_a_goal_step_carries_the_body_condition_its_decision_read(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    _step(
+        database,
+        position_hint=1,
+        run_id="run-hungry",
+        survival_phase="hungry",
+        include_survival_phase=True,
+    )
+
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert records[0]["survival_phase"] == "hungry"
+
+
+def test_a_goal_step_without_a_decision_reading_says_so(tmp_path: Path) -> None:
+    """A scripted step or a decision made without a reading writes an empty
+    member; that is a recorded fact about the decision, different from an old
+    row that predates the member."""
+
+    database = _database(tmp_path)
+    _step(
+        database,
+        position_hint=1,
+        run_id="run-scripted",
+        survival_phase="",
+        include_survival_phase=True,
+    )
+
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert records[0]["survival_phase"] == ""
+
+
+def test_a_goal_row_older_than_the_member_stays_readable_with_no_condition(
+    tmp_path: Path,
+) -> None:
+    """Rows written before the field existed have no key at all. The absence is
+    carried as null rather than guessed into a phase or counted as damage."""
+
+    database = _database(tmp_path)
+    _step(database, position_hint=1, run_id="run-old")
+
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+
+    assert packet["status"] == "found"
+    records = cast("list[dict[str, object]]", packet["records"])
+    assert records[0]["survival_phase"] is None
+    assert packet["skipped_unreadable"] == 0
+
+
+@pytest.mark.parametrize("phase", [7, {"phase": "hungry"}, "x" * 33])
+def test_a_malformed_body_condition_skips_the_row_instead_of_guessing(
+    tmp_path: Path, phase: object
+) -> None:
+    database = _database(tmp_path)
+    _step(
+        database,
+        position_hint=1,
+        run_id="run-bad-phase",
+        survival_phase=phase,
+        include_survival_phase=True,
+    )
+
+    packet = recall_goal_history(database, kin_id="kin-one", product_id="minecraft:wooden_pickaxe")
+
+    assert packet["status"] == "not_retrieved"
+    assert packet["records"] == []
+    assert packet["skipped_unreadable"] == 1
 
 
 def test_the_anchor_scopes_the_goal_not_only_its_final_product(tmp_path: Path) -> None:

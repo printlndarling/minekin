@@ -2837,6 +2837,14 @@ def test_the_system_prompt_explains_the_survival_reading_and_recovery() -> None:
     assert "no step since has shown the ground around it safe" in SYSTEM_PROMPT
 
 
+def test_the_system_prompt_says_a_goal_history_phase_is_a_past_reading() -> None:
+    from minekin_core.adapters.model.openai_compatible import SYSTEM_PROMPT
+
+    assert "session_history.goal_history" in SYSTEM_PROMPT
+    assert "survival_phase" in SYSTEM_PROMPT
+    assert "not the current body" in SYSTEM_PROMPT
+
+
 def test_a_hit_with_a_threat_in_sight_escalates_the_hold() -> None:
     """A rendered threat takes the reading's own bearing; a hit already taken says the
     one-step hold is not enough ground, so the same step walks for the long hold."""

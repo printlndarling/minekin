@@ -20,6 +20,22 @@ export const SESSION_MODE_LABELS: Record<SessionMode, string> = {
   B_standalone: "B 独立",
 };
 
+/**
+ * The survival phase tokens Core writes for the reading a decision was made
+ * from. The map only adds a Chinese gloss; a token added after this build still
+ * renders as itself.
+ */
+export const SURVIVAL_PHASE_LABELS: Record<string, string> = {
+  dead: "已死亡",
+  in_danger: "受威胁",
+  starving: "饥饿严重",
+  badly_hurt: "重伤",
+  hungry: "饥饿",
+  hurt: "受伤",
+  recovering: "重生恢复中",
+  stable: "稳定",
+};
+
 export const SIGNAL_STATUS_LABELS: Record<SignalStatus, string> = {
   known: "已知",
   unknown: "未知",

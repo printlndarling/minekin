@@ -1,4 +1,4 @@
-import { SIGNAL_STATUS_LABELS } from "../domain/labels";
+import { SIGNAL_STATUS_LABELS, SURVIVAL_PHASE_LABELS } from "../domain/labels";
 import { fieldGap, type Field, type KinSnapshot } from "../domain/model";
 import { isKnown } from "../domain/signals";
 import { formatDateTime } from "../lib/format";
@@ -32,21 +32,6 @@ const SOURCE_LABELS: Record<string, string> = {
   local_reflection: "本地执行（安全保护或规则策略）",
   DECISION_FROM_LOCAL: "本地执行（安全保护或规则策略）",
   OPERATOR_PLAN: "操作员计划",
-};
-
-/**
- * The survival phase Core recorded for the reading the step was chosen from. A token
- * added after this build still renders as itself; only the known ones gain a gloss.
- */
-const SURVIVAL_LABELS: Record<string, string> = {
-  dead: "已死亡",
-  in_danger: "受威胁",
-  starving: "饥饿严重",
-  badly_hurt: "重伤",
-  hungry: "饥饿",
-  hurt: "受伤",
-  recovering: "重生恢复中",
-  stable: "稳定",
 };
 
 const REASON_LABELS: Record<string, string> = {
@@ -174,7 +159,7 @@ export function SkillStepPanel({ snapshot }: SkillStepPanelProps) {
           <MemberRow
             label="决策时处境"
             field={group.value.survivalPhase}
-            gloss={(v) => SURVIVAL_LABELS[v] ?? v}
+            gloss={(v) => SURVIVAL_PHASE_LABELS[v] ?? v}
           />
           <p className={styles.panelNote} data-testid="skill-step-survival-note">
             决策时处境是这一步被选中时读到的身体状态，不是动作结束后的状态，也不代表当前身体；当前身体读数在总览页。

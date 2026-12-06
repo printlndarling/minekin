@@ -1726,7 +1726,11 @@ const GOAL_HISTORY_KEYS = [
   "reason",
   "product_id",
   "association",
-] as const;;
+] as const;
+//: The single member a newer reader may add without making the row an
+//: open-ended payload. It stays optional so rows from an older packet remain
+//: readable; a key outside both lists is still a mismatch.
+const GOAL_HISTORY_OPTIONAL_KEYS = ["survival_phase"] as const;
 
 //: The exact key sets the three readers emit. A row carrying anything else is a mismatch:
 //: memory is not a place where another meaning (a permission, a preference, a world fact)
@@ -1884,6 +1888,33 @@ function memoryRow(
     return null;
   }
   if (Object.keys(rec).length !== keys.length || keys.some((key) => !(key in rec))) {
+    issues.push(`${path}: 字段集合与记忆行不符`);
+    return null;
+  }
+  return rec;
+}
+
+/**
+ * A memory row with a required set and a short list of optional members a newer
+ * reader may add. The required keys must all be present and no key outside the
+ * two lists may appear: an addition this build knows stays readable, while an
+ * unknown member is still a contract mismatch rather than another meaning riding
+ * along under the Kin's own record.
+ */
+function memoryRowAllowing(
+  raw: unknown,
+  path: string,
+  issues: string[],
+  required: readonly string[],
+  optional: readonly string[],
+): Record<string, unknown> | null {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    issues.push(`${path}: 期望记忆行对象`);
+    return null;
+  }
+  const allowed = new Set([...required, ...optional]);
+  if (required.some((key) => !(key in rec)) || Object.keys(rec).some((key) => !allowed.has(key))) {
     issues.push(`${path}: 字段集合与记忆行不符`);
     return null;
   }
@@ -2658,7 +2689,7 @@ function parseGoalHistoryRecord(
   path: string,
   issues: string[],
 ): GoalHistoryRecord | null {
-  const rec = memoryRow(raw, path, issues, GOAL_HISTORY_KEYS);
+  const rec = memoryRowAllowing(raw, path, issues, GOAL_HISTORY_KEYS, GOAL_HISTORY_OPTIONAL_KEYS);
   if (rec === null) return null;
   const eventId = asNullableString(rec.event_id);
   if (eventId === undefined || (eventId !== null && (eventId === "" || eventId.length > 128))) {
@@ -2707,6 +2738,13 @@ function parseGoalHistoryRecord(
   if (association === null) {
     issues.push(`${path}.association: 未知取值`);
   }
+  // Absent is an old row, carried as null. A present member must be a short
+  // string (empty means the decision had no reading); anything else is damage,
+  // not a phase to guess from.
+  const survivalPhase = "survival_phase" in rec ? asNullableString(rec.survival_phase) : null;
+  if (survivalPhase === undefined || (survivalPhase !== null && survivalPhase.length > 32)) {
+    issues.push(`${path}.survival_phase: 类型不符或超长`);
+  }
   if (
     eventId === undefined ||
     eventPosition === null ||
@@ -2727,7 +2765,9 @@ function parseGoalHistoryRecord(
     reason.length > 240 ||
     productId === null ||
     productId.length > 128 ||
-    association === null
+    association === null ||
+    survivalPhase === undefined ||
+    (survivalPhase !== null && survivalPhase.length > 32)
   ) {
     return null;
   }
@@ -2743,6 +2783,7 @@ function parseGoalHistoryRecord(
     reason,
     productId,
     association,
+    survivalPhase,
   };
 }
 
