@@ -382,6 +382,7 @@ class OpenAICompatibleProvider:
         """
 
         generation = request.intent_generation
+        deadline_ms = request.timeout_ms
         if not request.feasible_skill_ids:
             # Nothing was asked, so nothing is accounted for: a call that never started has
             # no business in the run's spend.
@@ -414,7 +415,7 @@ class OpenAICompatibleProvider:
         # reply this side cannot read are deterministic and are not retried. The whole call is
         # bounded by attempts x timeout_ms, and when it gives up the record says exactly how
         # many attempts it took and how long they ran.
-        attempt_limit = max(1, self._config.max_attempts)
+        attempt_limit = 1 if deadline_ms is not None else max(1, self._config.max_attempts)
         call_started = time.monotonic()
         attempts = 0
         last_phase: str | None = None
@@ -423,7 +424,9 @@ class OpenAICompatibleProvider:
             while True:
                 attempts += 1
                 try:
-                    status, payload, request_bytes = self._exchange(request, key)
+                    status, payload, request_bytes = self._exchange(
+                        request, key, timeout_ms=deadline_ms
+                    )
                     break
                 except _CallFailed as failed:
                     last_phase = failed.phase
@@ -449,6 +452,7 @@ class OpenAICompatibleProvider:
                         elapsed_ms=_elapsed_ms(call_started),
                         phase=failed.phase,
                         request_bytes=failed.request_bytes,
+                        timeout_ms=failed.timeout_ms,
                     )
                     logger.warning(
                         "model call failed: reason=%s status=%s attempts=%d phase=%s "
@@ -473,6 +477,7 @@ class OpenAICompatibleProvider:
                 attempts=attempts,
                 elapsed_ms=_elapsed_ms(call_started),
                 phase=last_phase,
+                timeout_ms=deadline_ms,
             )
             logger.warning(
                 "model call raised %s; treated as unavailable (attempts=%d generation=%d)",
@@ -492,6 +497,7 @@ class OpenAICompatibleProvider:
                 elapsed_ms=_elapsed_ms(call_started),
                 phase=last_phase,
                 request_bytes=request_bytes,
+                timeout_ms=deadline_ms,
             )
             logger.warning(
                 "model reply unusable: reason=%s status=%d generation=%d",
@@ -534,6 +540,7 @@ class OpenAICompatibleProvider:
             elapsed_ms=_elapsed_ms(call_started),
             phase=last_phase,
             request_bytes=request_bytes,
+            timeout_ms=deadline_ms,
         )
         logger.info(
             "model call returned: status=%d prompt_tokens=%s completion_tokens=%s "
@@ -546,7 +553,9 @@ class OpenAICompatibleProvider:
         )
         return decision
 
-    def _exchange(self, request: DecisionRequest, key: str | None) -> tuple[int, bytes, int]:
+    def _exchange(
+        self, request: DecisionRequest, key: str | None, *, timeout_ms: int | None = None
+    ) -> tuple[int, bytes, int]:
         """Send one bounded request and return its status and bytes.
 
         Raises `_CallFailed` for every way an exchange can fail, carrying none of the other
@@ -572,7 +581,7 @@ class OpenAICompatibleProvider:
             if is_loopback_host(urllib.parse.urlsplit(url).hostname or "")
             else urllib.request.urlopen
         )
-        timeout_ms = self._config.timeout_ms
+        budget_ms = self._config.timeout_ms if timeout_ms is None else timeout_ms
         started = time.monotonic()
 
         def failed(
@@ -583,12 +592,12 @@ class OpenAICompatibleProvider:
                 status_code,
                 phase=phase,
                 elapsed_ms=_elapsed_ms(started),
-                timeout_ms=timeout_ms,
+                timeout_ms=budget_ms,
                 request_bytes=request_bytes,
             )
 
         try:
-            reply = open_request(call, timeout=timeout_ms / 1000)
+            reply = open_request(call, timeout=budget_ms / 1000)
         except urllib.error.HTTPError as error:
             _drain(error)
             raise failed(UnavailableReason.PROVIDER_STATUS, error.code, "status") from None
@@ -698,6 +707,7 @@ class OpenAICompatibleProvider:
         elapsed_ms: int | None = None,
         phase: str | None = None,
         request_bytes: int | None = None,
+        timeout_ms: int | None = None,
     ) -> None:
         """Append the one record this call owes, priced from reported counts only.
 
@@ -718,7 +728,7 @@ class OpenAICompatibleProvider:
             reason=None if decided else outcome.reason,
             status_code=None if decided else outcome.status_code,
             attempts=attempts,
-            timeout_ms=self._config.timeout_ms,
+            timeout_ms=timeout_ms if timeout_ms is not None else self._config.timeout_ms,
             elapsed_ms=elapsed_ms,
             phase=phase,
             request_bytes=request_bytes,

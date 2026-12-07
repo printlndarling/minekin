@@ -238,6 +238,20 @@ DECISION_PRECONDITION_CHANGED: Final = "DECISION_PRECONDITION_CHANGED"
 DECISION_FROM_MODEL: Final = "model"
 DECISION_FROM_LOCAL: Final = "local_reflection"
 
+#: The most wall-clock time the first decision after a confirmed respawn may take,
+#: while the body is alive.
+#: The night run of 2026-12-07 (`76a139be…`) died five times in a row at the same
+#: spawn: each post-respawn decision was asked at full health and answered 13, 9, 28
+#: and 23 seconds later, after the body had already been killed at 9 to 14 seconds. The
+#: configured 60-second budget let the answer outlive the body. Three seconds leaves
+#: the four-second escape step a margin inside that window; a model that answers
+#: sooner keeps its choice, and a miss hands the one bounded step to the local
+#: protection the contract already allows. A reading that says the body is dead gets
+#: the configured budget: nothing is being lost while it answers, and the follow-up
+#: run (`27ecd4f1…`) stopped on a hold because the respawn choice was cut at three
+#: seconds after the body died again before any step could run.
+RESPAWN_DECISION_TIMEOUT_MS: Final[int] = 3_000
+
 
 #: Which refusal words mean which of §3's four attributions. Anything unlisted lands in
 #: `ACTION_NOT_EFFECTIVE`: the four codes are deliberately coarse, and the skill's own
@@ -1502,13 +1516,15 @@ class PlayerMind:
         choice that was asked of the model. What survives is the narrow row of the original
         table: damage being taken *now* — a health drop between the last two readings, or a
         hostile the client renders inside swing reach — buys one bounded step away, and
-        nothing else. The step is still the retreat skill's own: a named hold, released
-        through the same named exit, confirmed only by a later reading that the body moved.
+        nothing else. The first reading after a confirmed respawn is the same row: it is the
+        spot the last death proved deadly, and the model has just missed the window to
+        choose. The step is still the retreat skill's own: a named hold, released through
+        the same named exit, confirmed only by a later reading that the body moved.
         """
 
         if "retreat" not in feasible:
             return None
-        if self.recent_damage or attackable_hostile(reading) is not None:
+        if self.recent_damage or self.just_respawned or attackable_hostile(reading) is not None:
             return "retreat"
         return None
 
@@ -1968,6 +1984,11 @@ class PlayerMind:
             actor_beliefs=actor_beliefs,
             budget_remaining_micro=self.ledger.remaining(),
             intent_generation=self.intent_generation,
+            timeout_ms=(
+                RESPAWN_DECISION_TIMEOUT_MS
+                if self.just_respawned and reading.self_state.alive
+                else None
+            ),
         )
         refusal = ""
         reason = ""

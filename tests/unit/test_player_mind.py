@@ -36,6 +36,7 @@ from minekin_core.application.player_mind import (
     GOAL_ACHIEVED,
     NO_FEASIBLE_SKILL,
     NO_LATEST_OBSERVATION,
+    RESPAWN_DECISION_TIMEOUT_MS,
     RETREAT_FLEE_SECONDS,
     RETRY_BUDGET_PER_SIGNATURE,
     SCAN_PITCH_CYCLE_DEGREES,
@@ -2793,6 +2794,64 @@ def test_an_intent_carries_the_body_condition_its_reading_showed() -> None:
     assert observation_summary(GOAL, hungry, recent_damage=False, just_respawned=False)[
         "survival"
     ] == {"phase": "hungry", "because": ["food_at_or_below_6"]}
+
+
+def test_a_respawned_body_gets_a_decision_deadline_and_a_local_step_when_it_misses() -> None:
+    """The 2026-12-07 night run: five respawns, and the first step after every one was
+    interrupted before it completed. Three of the four decisions arrived after the body
+    was already dead, 13, 28 and 23 seconds after the respawn; the one that started was
+    interrupted 9.4 seconds in. The configured 60-second model budget let the answer
+    outlive the body, which stood in the same spot the last death proved deadly.
+
+    The first step after a confirmed respawn now carries a deadline short enough to
+    leave the escape step a margin inside that window. When the model answers inside
+    it, its choice still stands; when it misses, the one bounded step the local layer
+    may take on its own -- away from the respawn point -- is what runs."""
+
+    mind, _ = mind_with(
+        Decision(skill_id="respawn", reason="back", intent_generation=1),
+        ModelUnavailable(UnavailableReason.TIMEOUT),
+        policy=DecisionPolicy.MODEL,
+    )
+    provider = cast(ScriptedProvider, mind.provider)
+    dead = reading(self_state=replace(state(alive=False), respawn_available=True))
+    respawn = mind.next_intent(dead)
+    assert respawn.skill == "respawn"
+    assert provider.requests[-1].timeout_ms is None
+
+    mind.record_result(respawn, outcome(ActionResultClass.CONFIRMED), reading(tick=150))
+    leaving = mind.next_intent(reading(tick=160, aim=block_aim()))
+
+    assert provider.requests[-1].timeout_ms == RESPAWN_DECISION_TIMEOUT_MS
+    assert leaving.skill == "retreat"
+    assert leaving.source == DECISION_FROM_LOCAL
+    assert leaving.model_refusal == "TIMEOUT"
+    assert leaving.arguments["hold_seconds"] == RETREAT_FLEE_SECONDS
+    assert leaving.reason == "get clear of the respawn point before working"
+
+
+def test_a_dead_reading_after_a_respawn_keeps_the_configured_budget() -> None:
+    """The deadline exists to get a live body out of the respawn spot before the next
+    hit. A body killed again before any step could run is dead: nothing is being lost
+    while the model answers, and a three-second miss would leave the run on a hold with
+    the respawn still offered. The configured budget stays in force there."""
+
+    mind, _ = mind_with(
+        Decision(skill_id="respawn", reason="back", intent_generation=1),
+        Decision(skill_id="respawn", reason="again", intent_generation=2),
+        policy=DecisionPolicy.MODEL,
+    )
+    provider = cast(ScriptedProvider, mind.provider)
+    dead = reading(self_state=replace(state(alive=False), respawn_available=True))
+    respawn = mind.next_intent(dead)
+    assert respawn.skill == "respawn"
+
+    mind.record_result(respawn, outcome(ActionResultClass.CONFIRMED), reading(tick=150))
+    dead_again = reading(tick=160, self_state=replace(state(alive=False), respawn_available=True))
+    again = mind.next_intent(dead_again)
+
+    assert provider.requests[-1].timeout_ms is None
+    assert again.skill == "respawn"
 
 
 def test_the_model_is_told_a_respawn_just_happened_and_when_the_ground_is_left() -> None:

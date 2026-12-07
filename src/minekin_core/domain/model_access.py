@@ -561,10 +561,17 @@ class DecisionRequest:
     #: history of the Kin's judgment — never a fact about the person, never
     #: player testimony and never permission.
     actor_beliefs: Mapping[str, object] = field(default_factory=dict[str, object])
+    #: The most wall-clock time this answer may take, when the reading says the body
+    #: cannot wait for the configured budget. `None` keeps the provider's per-attempt
+    #: timeout and its bounded retry; a value here is a deadline, so a timeout is the
+    #: end of the call rather than the start of another attempt.
+    timeout_ms: int | None = None
 
     def __post_init__(self) -> None:
         if not self.observation_ref:
             raise ValueError("a decision request must name the observation it came from")
+        if self.timeout_ms is not None and self.timeout_ms <= 0:
+            raise ValueError("a decision deadline must be a positive number of milliseconds")
         if self.intent_generation < 1:
             raise ValueError("intent_generation starts at one; zero means not supplied")
         if self.budget_remaining_micro < 0:

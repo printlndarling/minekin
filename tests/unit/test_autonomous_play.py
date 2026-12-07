@@ -228,6 +228,12 @@ class TapeSkills(WorldSkills):
         del authority, timeout_ns
         return await self._answer("retreat", hold_seconds=hold_seconds)
 
+    async def respawn(
+        self, *, authority: ActionAuthority, timeout_ns: int = DEFAULT_STEP_TIMEOUT_NS
+    ) -> SkillOutcome:
+        del authority, timeout_ns
+        return await self._answer("respawn")
+
     async def fight_back(
         self,
         *,
@@ -1073,6 +1079,50 @@ def test_changed_safety_replans_using_current_body_without_spending_retries() ->
     assert result.steps[0].outcome.details["invalidated_by"] == "SAFETY_NEED_INCREASED"
     assert result.steps[1].outcome.result is ActionResultClass.CONFIRMED
     assert mind.attempts == {} and mind.excluded == set()
+
+
+@pytest.mark.parametrize("health", [12.0, 8.0])
+def test_a_local_retreat_survives_the_newer_reading_it_answers(health: float) -> None:
+    """The night run of 2026-12-07 after the respawn deadline (`27ecd4f1…`): the first
+    post-respawn decision timed out and the local retreat was built, then cancelled
+    before it ran — twice by the newer reading's preconditions, once by the death. The
+    step whose whole job is to answer a safety increase was cancelled because the
+    safety need rose, or because the newer reading no longer listed it.
+
+    A retreat takes its bearing from the hostile the skill itself re-reads when it
+    starts, and its hold is bounded. The newer reading is the one it needs, not a
+    reason to stand still while the model is asked again. Death and a generation
+    change still end it; another skill's stale intent is still cancelled, as the
+    cell above pins."""
+
+    dead_state = replace(reading().self_state, health=0.0, alive=False, respawn_available=True)
+    dead = replace(reading(tick=100), self_state=dead_state)
+    alive = replace(reading(tick=120), self_state=replace(reading().self_state, health=20.0))
+    hurt = replace(reading(tick=140), self_state=replace(reading().self_state, health=health))
+    stage = Stage(dead, alive, hurt)
+    skills = TapeSkills(stage, {"respawn": confirmed(), "retreat": confirmed()})
+
+    class TimingOutProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: DecisionRequest) -> Decision | ModelUnavailable:
+            del request
+            self.calls += 1
+            if self.calls == 1:
+                return Decision(skill_id="respawn", reason="back", intent_generation=1)
+            stage.advance()
+            return ModelUnavailable(UnavailableReason.TIMEOUT)
+
+    mind = mind_for(TimingOutProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["respawn", "retreat"]
+    retreat = result.steps[1]
+    assert retreat.intent.skill == "retreat"
+    assert retreat.intent.source == "local_reflection"
+    assert retreat.intent.model_refusal == "TIMEOUT"
+    assert retreat.outcome.result is ActionResultClass.CONFIRMED
 
 
 @pytest.mark.parametrize(

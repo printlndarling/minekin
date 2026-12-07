@@ -28,7 +28,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
@@ -1175,6 +1175,27 @@ def test_the_isolation_check_would_have_caught_a_leak() -> None:
 
 
 # ------------------------------------------------ bounded attempts and redacted diagnostics
+
+
+def test_a_request_deadline_is_one_attempt_and_the_record_names_it(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    """A reading that says the body cannot wait supplies its own deadline. The call gets
+    one attempt inside it -- a retry would outlive the deadline the caller named -- and the
+    one record carries that budget rather than the configured one."""
+
+    endpoint = serve(Behavior(body=decision_content("chop_tree", "late"), sleep_s=0.6))
+    provider = OpenAICompatibleProvider(config_for(endpoint, timeout_ms=2_000), environment())
+
+    answered = provider.decide(replace(offer(), timeout_ms=80))
+
+    assert isinstance(answered, ModelUnavailable)
+    assert answered.reason is UnavailableReason.TIMEOUT
+    assert len(endpoint.arrivals) == 1
+    record = provider.ledger.records[-1]
+    assert record.attempts == 1
+    assert record.timeout_ms == 80
+    assert record.elapsed_ms is not None and record.elapsed_ms >= 80
 
 
 def test_a_timeout_is_retried_once_and_the_record_carries_the_attempts(
