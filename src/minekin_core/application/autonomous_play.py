@@ -275,6 +275,16 @@ def _decision_invalidation(
         after.self_state.alive or after.self_state.respawn_available is not True
     ):
         return "SKILL_PRECONDITION_CHANGED"
+    if intent.skill == "retreat":
+        # The retreat step is the answer to the danger the newer reading shows: a safety
+        # need that rose, or a feasible set that no longer lists it, is why it is still
+        # the step to take. The skill takes its bearing from the hostile it re-reads when
+        # it starts and its hold is bounded, so the newer reading is what it needs, not a
+        # reason to stand still. The 2026-12-07 night run after the respawn deadline
+        # (`27ecd4f1…`) lost one retreat to each of the two checks below while the body
+        # stood at the spawn point, then lost the third to the death. Death, a lost
+        # reading and a generation change above still end it.
+        return ""
     if before is not None:
         previous_safety = safety_need(before)
         current_safety = safety_need(after)

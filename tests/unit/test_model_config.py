@@ -789,6 +789,8 @@ def test_a_request_must_be_judgable_before_it_is_paid_for() -> None:
         DecisionRequest(observation_ref="obs-1", needs={"safety": -1})
     with pytest.raises(ValueError, match="negative"):
         DecisionRequest(observation_ref="obs-1", budget_remaining_micro=-1)
+    with pytest.raises(ValueError, match="deadline"):
+        DecisionRequest(observation_ref="obs-1", timeout_ms=0)
 
 
 def test_a_model_unavailable_value_has_no_place_to_put_the_other_sides_text() -> None:
