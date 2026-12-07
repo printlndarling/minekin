@@ -1711,3 +1711,21 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **第二次读数**：run `1212a857…`，会话 `ee30e3175de4497999f6d62f76f0a03b`，server `run-9`。19 步、12 步 CONFIRMED、20 次调用、花费 443、额度拒绝 0、`goal_met: false`、`stop_reason: PLAYER_DEAD`。第 3 步转身被死亡打断；第 4 步重生；第 5 步本地后撤 CONFIRMED，`moved_blocks: 11.29`，`hostile: minecraft:skeleton`。第 6 步采集被死亡打断；第 7 步重生；第 8 步本地后撤 UNKNOWN/`RETREAT_NOT_CONFIRMED`，没有移动；第 9 步本地后撤 CONFIRMED，`moved_blocks: 16.15`，`hostile: minecraft:zombie`。第 10 步模型选择 `move_to` 被死亡打断；第 11 步重生；第 12 步本地后撤 CONFIRMED，`moved_blocks: 14.85`，没有可见敌人，走的是当前朝向。第 13 步采集被死亡打断；第 14 步重生；第 15 步本地后撤 CONFIRMED，`moved_blocks: 14.85`；第 16 步模型选择后退 5 秒，UNKNOWN；第 17 步采集被死亡打断；第 18 步重生；第 19 步本地后撤 CONFIRMED，`moved_blocks: 16.15`，`hostile: minecraft:creeper`。五次重生、五次本地后撤确认，身体都离开了重生点。第 19 步后，第 20 次决策的模型调用用了 78.5 秒（`attempts: 2`，一次 60 秒超时加一次应答），答案是一个不在记忆地点里的 `move_to`，被 `MOVE_TARGET_NOT_OBSERVED` 拒止；循环读到身体已死，按 `PLAYER_DEAD` 停车。世界读数接纳 792 帧、拒收 0 帧、过期丢弃 0 帧；动作状态计数 ACCEPTED 17、STARTED 10、SUCCEEDED 5，`actions_applied: 17`、`actions_refused: 0`。停止回执 `asked: [153]`、`released: [153]`、`unconfirmed: []`，`outcome: STOPPED_ON_REQUEST`。
 
 **不声明**：两次都是普通本地运行记录，不是封存证据。3 秒时限生效、本地后撤执行和移动距离是 Core 与运行文档的读数；模型理由里的敌人是模型自己的说法，`in_danger`、`PLAYER_DEAD` 是 Core 的事实。第一次运行暴露的两个问题已由单测固定并在第二次运行里不再出现。后撤能离开重生点，不等于夜里能活下来；第二次仍有五次由模型选择的动作被死亡打断，最后一次模型作答用了 78.5 秒，身体在等待中死亡。目标未达成，停车原因都是 `PLAYER_DEAD`。下一步的具名缺口是动作执行和模型等待期间的受击反射，见 `S4-DAMAGE-PREEMPTS-STEP-001`。
+
+## 六之七十三、模型等待期间的受击：等待被结束、取消记账，本地后撤在活体里跑起来（2026-12-07，本机受控 1.20.1，run `1583b098a4764a9ebc538105bf455282` 与 `52ca8f611ed04b0ba1774e3ba4973e46`）
+
+**背景**：六之七十二的第二次运行时，身体在模型等待中死亡，最后一次作答用了 78.5 秒；读数库已经收到受击帧，循环只在等待返回后才检查。这一轮把危险检查交给模型调用：等待期间身体死亡、生命值下降，或挥击距离内出现决策读数里没有的敌对生物时，调用结束并记 `CANCELLED`；被取消的答案不执行，心智改读最新读数，需要时只走一步本地后撤。
+
+**环境**：沿用六之七十二的候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002`、`MINEKIN_DOMAIN_TIME_PHASE="5:night"` 与 TLS 终止点，难度 normal，24 步上限、700 秒等待、费用上限 5000。运行前临时 `chmod +x test-orchestrator/runner/*.sh`，结束后恢复 644。命令：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-night-watch.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000
+```
+
+第二次把日志换成 `.tmp/model-run-night-watch2.log`。
+
+**第一次读数**：run `1583b098…`，会话 `2b681c769f814a64ab9e75ed4ca1e67d`，server `run-10`。3 步、3 步 CONFIRMED、4 次模型调用、花费 94、额度拒绝 0、`goal_met: false`、`stop_reason: CANCELLED`。前 3 步都是模型选择并确认：砍橡木、拾取原木、在 2×2 格里合出 4 块木板。第 4 次模型调用在 6582 毫秒时被危险检查结束，账本记 `outcome: cancelled`、`reason: CANCELLED`，没有等满 60 秒。取消发生时合成界面还开着，本地保护按合同只在没有界面时补后撤；心智返回 HOLD，循环以 `CANCELLED` 停车，最后一次读数里身体还活着。世界读数接纳 137 帧、拒收 0 帧、过期丢弃 0 帧；动作计数 ACCEPTED 4、STARTED 4、SUCCEEDED 0；停止回执 `asked: [152]`、`released: [152]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。
+
+**第二次读数**：run `52ca8f61…`，会话 `50a1a7aa0dc44b58b8daf9fc560dd9c8`，server `run-11`。11 步、8 步 CONFIRMED、12 次调用、花费 113、额度拒绝 0、`goal_met: false`、`stop_reason: PLAYER_DEAD`。第 1 步砍橡木 CONFIRMED；第 2 步拾取 UNKNOWN/`COLLECT_AIM_NOT_CONFIRMED`；第 3 步转身 CONFIRMED。第 4、5、6、10、11 步都是本地后撤，`model_refusal: CANCELLED`，也就是说这五步之前的模型等待都被危险结束：第 4 步移动 1.99 格（没有可见敌人，靠生命值下降触发），第 5 步 13.72 格（`minecraft:skeleton`），第 6 步 16.12 格（没有可见敌人），第 10 步 14.84 格（没有可见敌人），第 11 步 UNKNOWN/`RETREAT_NOT_CONFIRMED`。第 7 步后撤被死亡打断；第 8 步模型选择重生并 CONFIRMED；第 9 步重生后的 3 秒时限错过，本地后撤移动 14.85 格。最后一次模型调用在 2016 毫秒时结束，最新读数已是死体，心智返回 HOLD，循环按 `PLAYER_DEAD` 停车。世界读数接纳 250 帧、拒收 0 帧、过期丢弃 0 帧；动作计数 ACCEPTED 13、STARTED 13、SUCCEEDED 3；停止回执 `asked: [153]`、`released: [153]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。
+
+**按实与不声明**：两次都是普通本地运行记录，不是封存证据。等待被危险结束、账本里的 `CANCELLED` 和取消触发的本地后撤是 Core 的读数；模型理由里的敌人是模型自己的说法。第二次的五次取消里，三次后撤移动 13 到 16 格，一次 1.99 格，一次未确认；身体仍然两次死亡，夜里能否活下来没有被证明。第一次还暴露一个明确的取舍：取消发生时界面开着，本地保护不关界面，运行以 `CANCELLED` 停下；要在这里加一个本地关界面需要另行决定，本卡没有加入。

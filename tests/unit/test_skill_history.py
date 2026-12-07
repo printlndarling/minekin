@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -195,7 +196,12 @@ def test_patterns_reach_the_model_without_replaying_or_excluding_skills(database
     requests: list[DecisionRequest] = []
 
     class CaptureProvider:
-        def decide(self, request: DecisionRequest) -> Decision:
+        def decide(
+            self,
+            request: DecisionRequest,
+            *,
+            abort: Callable[[], bool] | None = None,
+        ) -> Decision:
             requests.append(request)
             return Decision(
                 skill_id="turn_to",

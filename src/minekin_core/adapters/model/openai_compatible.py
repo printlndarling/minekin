@@ -33,11 +33,12 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, cast
 
@@ -211,6 +212,13 @@ _RETRYABLE_REASONS: Final[frozenset[UnavailableReason]] = frozenset(
 )
 
 
+#: How often a watched call checks the local danger predicate while its exchange runs on
+#: another thread. One server tick at 20 TPS is 50 ms; `join` releases the GIL, so this
+#: bounds how long the deciding thread waits after danger appears, not how fast a client
+#: reflex is.
+CANCEL_POLL_S: Final[float] = 0.05
+
+
 def _elapsed_ms(started: float) -> int:
     """Whole milliseconds since `started`, floored at zero."""
 
@@ -372,13 +380,22 @@ class OpenAICompatibleProvider:
 
         return self._ledger
 
-    def decide(self, request: DecisionRequest) -> Decision | ModelUnavailable:
+    def decide(
+        self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+    ) -> Decision | ModelUnavailable:
         """One call for one decision, and never an exception for a model's own failure.
 
         A `Decision` is returned only once `compose_decision` has checked it against the
         request's feasible set and generation. Every other path is a `ModelUnavailable` naming
         its reason, and every path that reached the endpoint — or was stopped by the spend cap
         from reaching it — appends exactly one ledger record.
+
+        `abort` is a local danger predicate. When it fires while the exchange is in flight,
+        this side stops waiting and files `CANCELLED`: the endpoint's late bytes are never
+        parsed, never composed into a decision and never logged. The predicate is checked on
+        the thread that called `decide`, so only that thread touches the ledger; the exchange
+        thread owns no shared state but its own result slot, which is dropped when the wait
+        ends early.
         """
 
         generation = request.intent_generation
@@ -424,8 +441,8 @@ class OpenAICompatibleProvider:
             while True:
                 attempts += 1
                 try:
-                    status, payload, request_bytes = self._exchange(
-                        request, key, timeout_ms=deadline_ms
+                    status, payload, request_bytes = self._exchange_watched(
+                        request, key, timeout_ms=deadline_ms, abort=abort
                     )
                     break
                 except _CallFailed as failed:
@@ -552,6 +569,75 @@ class OpenAICompatibleProvider:
             "ok" if isinstance(decision, Decision) else decision.outcome.value,
         )
         return decision
+
+    def _exchange_watched(
+        self,
+        request: DecisionRequest,
+        key: str | None,
+        *,
+        timeout_ms: int | None,
+        abort: Callable[[], bool] | None,
+    ) -> tuple[int, bytes, int]:
+        """Run one exchange, ending the wait when the local danger predicate fires.
+
+        Without a predicate this is the plain exchange. With one, the exchange runs on a
+        daemon thread and this thread polls the predicate every `CANCEL_POLL_S`; the
+        exchange thread writes only its own result slot, so an abandoned exchange never
+        touches the ledger and its late bytes are never parsed. Cancellation is raised as
+        `_CallFailed(CANCELLED)` into the same attempt accounting as every other failure,
+        and `_RETRYABLE_REASONS` does not contain it, so the call is filed once and not
+        re-asked.
+        """
+
+        if abort is None:
+            return self._exchange(request, key, timeout_ms=timeout_ms)
+        budget_ms = self._config.timeout_ms if timeout_ms is None else timeout_ms
+        started = time.monotonic()
+        if abort():
+            raise _CallFailed(
+                UnavailableReason.CANCELLED,
+                phase="cancelled",
+                elapsed_ms=0,
+                timeout_ms=budget_ms,
+            )
+
+        slot: dict[str, object] = {}
+
+        def exchange() -> None:
+            try:
+                slot["value"] = self._exchange(request, key, timeout_ms=timeout_ms)
+            except _CallFailed as failed:
+                slot["failed"] = failed
+            except Exception as error:  # carried back, not swallowed
+                # The exchange thread has no caller to raise into. Every exception is
+                # carried back privately; none is printed or acted on here.
+                slot["raised"] = error
+
+        worker = threading.Thread(target=exchange, name="minekin-model-exchange", daemon=True)
+        worker.start()
+        while worker.is_alive():
+            if abort():
+                raise _CallFailed(
+                    UnavailableReason.CANCELLED,
+                    phase="cancelled",
+                    elapsed_ms=_elapsed_ms(started),
+                    timeout_ms=budget_ms,
+                )
+            worker.join(CANCEL_POLL_S)
+        if abort():
+            raise _CallFailed(
+                UnavailableReason.CANCELLED,
+                phase="cancelled",
+                elapsed_ms=_elapsed_ms(started),
+                timeout_ms=budget_ms,
+            )
+        failed = slot.get("failed")
+        if isinstance(failed, _CallFailed):
+            raise failed
+        raised = slot.get("raised")
+        if isinstance(raised, BaseException):
+            raise raised
+        return cast("tuple[int, bytes, int]", slot["value"])
 
     def _exchange(
         self, request: DecisionRequest, key: str | None, *, timeout_ms: int | None = None

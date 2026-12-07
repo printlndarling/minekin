@@ -156,6 +156,10 @@ class UnavailableReason(StrEnum):
     NOTHING_FEASIBLE = "NOTHING_FEASIBLE"
     #: The call outlived `timeout_ms`.
     TIMEOUT = "TIMEOUT"
+    #: The local side stopped waiting because a newer reading showed danger. Nothing
+    #: expired and the endpoint may still be answering; the usage is unknown, so this is
+    #: not a timeout and not a free call.
+    CANCELLED = "CANCELLED"
     #: The endpoint could not be reached at all, or did not speak HTTP.
     TRANSPORT_FAILURE = "TRANSPORT_FAILURE"
     #: The endpoint redirected. This build talks to the host the operator named, and to
@@ -186,12 +190,15 @@ class UnavailableReason(StrEnum):
 
 
 class CallOutcome(StrEnum):
-    """The four results §4 of the contract lets the ledger record."""
+    """The results §4 of the contract lets the ledger record."""
 
     OK = "ok"
     TIMEOUT = "timeout"
     REJECTED = "rejected"
     UNAVAILABLE = "unavailable"
+    #: The local side stopped waiting for a call that was still in flight. It is neither a
+    #: timeout the endpoint caused nor a call that never left; the usage is unknown.
+    CANCELLED = "cancelled"
 
 
 #: How each refusal is filed. `rejected` means the request this side made or the answer it
@@ -204,6 +211,7 @@ _OUTCOME_BY_REASON: Final[Mapping[UnavailableReason, CallOutcome]] = {
     UnavailableReason.RUN_COST_CAP_REACHED: CallOutcome.UNAVAILABLE,
     UnavailableReason.NOTHING_FEASIBLE: CallOutcome.UNAVAILABLE,
     UnavailableReason.TIMEOUT: CallOutcome.TIMEOUT,
+    UnavailableReason.CANCELLED: CallOutcome.CANCELLED,
     UnavailableReason.TRANSPORT_FAILURE: CallOutcome.UNAVAILABLE,
     UnavailableReason.REDIRECTED: CallOutcome.UNAVAILABLE,
     UnavailableReason.PROVIDER_STATUS: CallOutcome.UNAVAILABLE,

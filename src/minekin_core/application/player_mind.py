@@ -63,6 +63,7 @@ from minekin_core.application.world_skills import (
 )
 from minekin_core.domain.danger_catalog import (
     ATTACK_REACH_BLOCKS,
+    HOSTILE_ENTITY_TYPES,
     attackable_hostile,
     nearest_hostile,
 )
@@ -251,6 +252,46 @@ DECISION_FROM_LOCAL: Final = "local_reflection"
 #: run (`27ecd4f1…`) stopped on a hold because the respawn choice was cut at three
 #: seconds after the body died again before any step could run.
 RESPAWN_DECISION_TIMEOUT_MS: Final[int] = 3_000
+
+
+def _attackable_hostile_ids(reading: WorldObservationValue) -> frozenset[str]:
+    """The rendered hostiles a swing could reach, by the client's own identifiers."""
+
+    return frozenset(
+        entity.observation_id
+        for entity in rendered_entities(reading)
+        if entity.entity_type in HOSTILE_ENTITY_TYPES
+        and entity.line_of_sight
+        and math.hypot(entity.relative_x, entity.relative_z) <= ATTACK_REACH_BLOCKS
+    )
+
+
+def danger_since(
+    decided_on: WorldObservationValue | None,
+    latest: WorldObservationValue | None,
+) -> bool:
+    """Whether a newer reading shows danger the decision reading did not.
+
+    The watch the loop hands the provider while the model answers. A death transition is
+    the loop's own count; this function names the three reading-level facts: the body is
+    dead now, a health lower than the decision reading's, or a hostile inside swing reach
+    that was not already there. A hostile already on the decision reading is the model's
+    choice, not a reason to cut the wait, and a generation change is the loop's own
+    invalidation rather than danger. A dead decision reading returns False: the only step
+    a dead body can take is respawn, and no newer attack makes that less true.
+    """
+
+    if decided_on is None or latest is None:
+        return False
+    if latest.generation != decided_on.generation:
+        return False
+    if not decided_on.self_state.alive:
+        return False
+    if not latest.self_state.alive:
+        return True
+    if latest.self_state.health < decided_on.self_state.health:
+        return True
+    return bool(_attackable_hostile_ids(latest) - _attackable_hostile_ids(decided_on))
 
 
 #: Which refusal words mean which of §3's four attributions. Anything unlisted lands in
@@ -591,7 +632,9 @@ class DecisionProvider(Protocol):
     hands over an object of its own making without importing either.
     """
 
-    def decide(self, request: DecisionRequest) -> Decision | ModelUnavailable: ...
+    def decide(
+        self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+    ) -> Decision | ModelUnavailable: ...
 
 
 def attribute_failure(outcome: SkillOutcome) -> FailureCode:
@@ -1687,6 +1730,36 @@ class PlayerMind:
             added.append("select_hotbar")
         return tuple(added)
 
+    def _protection_feasible(self, reading: WorldObservationValue) -> tuple[str, ...]:
+        """The feasible set with the local protection's retreat row added.
+
+        The same offer the main path builds: the reading's own skills minus what this run
+        excluded, plus `retreat` when the body is alive, no window is standing, and a hit
+        or a fresh respawn says staying is not safe. Extracted so a decision cancelled for
+        danger can recompute the row from the newer reading without rebuilding the whole
+        offer; the later `use_target` and danger filters cannot remove `retreat`, so this
+        is the same set the main path reaches.
+        """
+
+        feasible = tuple(
+            name for name in self.feasible_skills(reading) if name not in self.excluded
+        )
+        if (
+            reading.self_state.alive
+            and not screen_open(reading)
+            and "retreat" not in feasible
+            and (self.recent_damage or self.just_respawned)
+        ):
+            # A threat the client renders is not the only thing worth leaving: a health
+            # drop is damage a hit already did, and a respawn is a spot no step since
+            # has shown safe. Both outrank staying -- the 2026-10-05 soak
+            # died 37 times in one night with nothing hostile ever in sight (the kills
+            # landed between readings), because the offer needed a rendered hostile to
+            # exist at all. The step is still the skill's: a named hold, and the world's
+            # next reading decides whether another follows.
+            feasible = (*feasible, "retreat")
+        return feasible
+
     def observe(self, reading: WorldObservationValue | None) -> None:
         """Say whether the direction is met, off a reading, because nothing else may say it.
 
@@ -1707,7 +1780,13 @@ class PlayerMind:
             self.recent_damage = self.last_health is not None and health < self.last_health
             self.last_health = health
 
-    def next_intent(self, reading: WorldObservationValue | None) -> MindIntent:
+    def next_intent(
+        self,
+        reading: WorldObservationValue | None,
+        *,
+        abort: Callable[[], bool] | None = None,
+        latest: Callable[[], WorldObservationValue | None] | None = None,
+    ) -> MindIntent:
         """Ask — of the model, or of the reflection below — what to do about this reading.
 
         The answer's arguments go to `_call_for` with the skill it names, and the reading decides:
@@ -1715,6 +1794,12 @@ class PlayerMind:
         filed under the name of that precondition rather than a click and not a silent substitution
         of the local choice. That is the local half of "本地负责前提判断" and it is what the run
         document is read for afterwards.
+
+        `abort` is the loop's danger watch. It is passed unchanged to the provider, which stops
+        waiting when it fires; an answer a provider hands back anyway is discarded here as
+        `CANCELLED`. `latest` reads the newest observation so the local protection can be built
+        on the reading that raised the danger, not the one the model was asked about. Without
+        either keyword this is the one-reading call it always was.
         """
 
         self.observe(reading)
@@ -1749,23 +1834,7 @@ class PlayerMind:
         contents = _inventory_contents(reading)
         if contents != self.empty_container_inventory:
             self.empty_container_aim = None
-        feasible = tuple(
-            name for name in self.feasible_skills(reading) if name not in self.excluded
-        )
-        if (
-            reading.self_state.alive
-            and not screen_open(reading)
-            and "retreat" not in feasible
-            and (self.recent_damage or self.just_respawned)
-        ):
-            # A threat the client renders is not the only thing worth leaving: a health
-            # drop is damage a hit already did, and a respawn is a spot no step since
-            # has shown safe. Both outrank staying -- the 2026-10-05 soak
-            # died 37 times in one night with nothing hostile ever in sight (the kills
-            # landed between readings), because the offer needed a rendered hostile to
-            # exist at all. The step is still the skill's: a named hold, and the world's
-            # next reading decides whether another follows.
-            feasible = (*feasible, "retreat")
+        feasible = self._protection_feasible(reading)
         if (
             not screen_open(reading)
             and self.empty_container_aim is not None
@@ -2008,7 +2077,26 @@ class PlayerMind:
             source = DECISION_FROM_LOCAL
             arguments = self._rule_arguments(skill, reading)
         else:
-            answer = self.provider.decide(request)
+            answer = (
+                self.provider.decide(request)
+                if abort is None
+                else self.provider.decide(request, abort=abort)
+            )
+            danger_now = abort is not None and abort()
+            if danger_now and isinstance(answer, Decision):
+                # A provider that ignored the watch cannot get a dangerous answer applied.
+                answer = ModelUnavailable(UnavailableReason.CANCELLED)
+            cancelled = isinstance(answer, ModelUnavailable) and (
+                answer.reason is UnavailableReason.CANCELLED
+            )
+            if (danger_now or cancelled) and latest is not None:
+                fresher = latest()
+                if fresher is not None and fresher.game_tick > reading.game_tick:
+                    # Judge the protection on the reading that raised the watch, not the
+                    # one the model was asked about.
+                    self.observe(fresher)
+                    reading = fresher
+                    local_feasible = self._protection_feasible(fresher)
             if isinstance(answer, Decision) and answer.skill_id in feasible:
                 # The shipped port already files an out-of-bounds skill or an illegal ask as
                 # a `ModelUnavailable`; this branch is for a provider that built its own
@@ -2098,7 +2186,7 @@ class PlayerMind:
             reason=reason or built_reason,
             source=source,
             intent_generation=self.intent_generation,
-            observation_ref=request.observation_ref,
+            observation_ref=observation_ref(reading),
             survival_phase=self._survival_phase(reading),
             model_refusal=refusal,
             arguments=honoured,
