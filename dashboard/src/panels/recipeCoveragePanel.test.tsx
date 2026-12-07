@@ -26,13 +26,13 @@ describe("配方知识面板：投影目录自己的覆盖边界", () => {
   it("按材料与产物组合检索，忽略大小写和空白；清空恢复目录", async () => {
     openRecipes("healthy_run_07");
     await screen.findByTestId("recipe-boundary");
-    const input = screen.getByRole("searchbox", { name: "搜索产物、配方 ID 或材料" });
+    const input = screen.getByRole("searchbox", { name: "搜索物品或材料" });
     fireEvent.change(input, { target: { value: "  OAK_LOG   PLANKS " } });
     expect(screen.getByTestId("recipe-row-minecraft:oak_planks")).toBeInTheDocument();
     expect(screen.queryByTestId("recipe-row-minecraft:crafting_table")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("显示 1 /");
     // 过滤不删除来源或扩大目录覆盖声明。
-    expect(screen.getByTestId("recipe-universal-false")).toHaveTextContent("通用合成源：否");
+    expect(screen.getByTestId("recipe-universal-false")).toHaveTextContent("不是游戏里所有能做的物品");
     fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
     expect(input).toHaveValue("");
     expect(screen.getByTestId("recipe-row-minecraft:crafting_table")).toBeInTheDocument();
@@ -42,7 +42,7 @@ describe("配方知识面板：投影目录自己的覆盖边界", () => {
     openRecipes("healthy_run_07");
     await screen.findByTestId("recipe-boundary");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: ".*" } });
-    expect(screen.getByText("没有匹配的目录配方；这不代表游戏中不存在该配方。")).toBeInTheDocument();
+    expect(screen.getByText("名单里没有符合条件的配方；这不代表游戏里做不出这个物品。")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("显示 0 /");
     expect(screen.queryByTestId("recipe-empty")).toBeNull();
     expect(screen.queryByTestId("recipe-row-minecraft:oak_planks")).toBeNull();
@@ -56,7 +56,7 @@ describe("配方知识面板：投影目录自己的覆盖边界", () => {
     expect(boundary).toHaveTextContent("2×2");
 
     // 边界页把「不是通用合成源」讲明白，而不是悄悄藏起有限目录。
-    expect(screen.getByTestId("recipe-universal-false")).toHaveTextContent("通用合成源：否");
+    expect(screen.getByTestId("recipe-universal-false")).toHaveTextContent("不是游戏里所有能做的物品");
 
     // 已看过 / 仅精选未看过 的划分与 mock 目录一致。
     expect(screen.getByTestId("recipe-live")).toHaveTextContent("minecraft:oak_planks");
@@ -64,7 +64,7 @@ describe("配方知识面板：投影目录自己的覆盖边界", () => {
 
     // 每行给出产物与配料。
     expect(screen.getByTestId("recipe-row-minecraft:oak_planks")).toBeInTheDocument();
-    expect(screen.getByTestId("recipe-provenance-minecraft:oak_planks")).toHaveTextContent("live_confirmed");
+    expect(screen.getByTestId("recipe-provenance-minecraft:oak_planks")).toHaveTextContent("在真实运行里见过");
     expect(screen.getByTestId("recipe-row-minecraft:oak_planks")).toHaveTextContent("minecraft:oak_log");
   });
 
@@ -73,7 +73,7 @@ describe("配方知识面板：投影目录自己的覆盖边界", () => {
     const row = await screen.findByTestId("recipe-row-minecraft:wooden_pickaxe");
     expect(row).toHaveAttribute("data-fits", "false");
     const gridBoundary = screen.getByTestId("recipe-grid-boundary-minecraft:wooden_pickaxe");
-    expect(gridBoundary).toHaveTextContent("CRAFT_GRID_TOO_SMALL");
+    expect(gridBoundary).toHaveTextContent("需要先能放下或打开工作台");
     expect(gridBoundary).toHaveTextContent("3×3");
 
     // 两格内可合成的行不带网格边界。
@@ -129,7 +129,7 @@ describe("配方知识面板：投影目录自己的覆盖边界", () => {
         />,
       );
       expect(await screen.findByTestId("recipe-row-minecraft:crafting_table")).toBeInTheDocument();
-      expect(screen.getByTestId("recipe-universal-false")).toHaveTextContent("通用合成源：否");
+      expect(screen.getByTestId("recipe-universal-false")).toHaveTextContent("不是游戏里所有能做的物品");
       // 令牌只在导线上，seam 与面板都把它挡在 DOM 之外。
       expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
       expect(document.body).not.toHaveTextContent("a-live-csrf-token");
@@ -141,7 +141,7 @@ describe("配方知识面板：投影目录自己的覆盖边界", () => {
   it("读数失败时面板保持挂载并具名报错，不铺一份目录", async () => {
     openRecipes("read_failed");
     const failure = await screen.findByTestId("recipe-read-failure");
-    expect(failure).toHaveTextContent("disconnected");
+    expect(failure).toHaveTextContent("这次没有读到配方");
     expect(screen.queryByTestId("recipe-boundary")).toBeNull();
   });
 });

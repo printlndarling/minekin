@@ -26,7 +26,7 @@ import { readingIsStale } from "../lib/format";
 import styles from "./memory.module.css";
 
 const SOURCE_NOTE =
-  "这一页是纯读：这些记忆都来自账本里的行，由 Core 的判定点写入，页面不提交、不控制会话，也不注入游戏输入。";
+  "这一页只能看：记忆来自运行记录，由 Core 在做出判断时写下。页面不提交、不控制会话，也不替他按键。";
 
 /**
  * The 记忆 page. It consumes `gateway/memory_read.py` through the adapter seam and renders the
@@ -55,8 +55,8 @@ export function MemoryPanel({
 
   return (
     <Panel
-      title="记忆 · 承诺、信念与地点"
-      note="显示 Kin 在会话之间带着什么：未完成的承诺、对说过话的账号留下的结论、过去在哪些方块位置结束过步骤、为下次运行的目标试过哪些步骤，以及上一次会话写下的最后阶段。这些都是历史记录，不是当前世界事实，也不是动作许可。"
+      title="他记得什么"
+      note="这里是他跨会话带着的东西：没做完的承诺、对一起玩过的人的看法、以前在哪些位置做完过动作、为目标试过什么，以及上次会话怎么结束的。都是以前记下的，不代表现在，也不能当成允许他做什么。"
       testId="panel-memory"
     >
       {isLoading && memory === null ? (
@@ -67,7 +67,7 @@ export function MemoryPanel({
 
       {failure !== null && memory === null ? (
         <p className={styles.readFailure} data-testid="memory-read-failure">
-          记忆读数失败（{failure.kind}）：{failure.message}
+          这次没有读到记忆：{failure.message}
         </p>
       ) : null}
 
@@ -75,13 +75,13 @@ export function MemoryPanel({
         <>
           <p className={styles.freshness} data-testid="memory-freshness">
             {readingIsStale(memory.observedAt, memory.staleAfterMs, nowMs)
-              ? `历史读数已陈旧（本次读取于 ${memory.observedAt}）：记录时间见各行，陈旧不改变记录本身。`
-              : `历史读数（本次读取于 ${memory.observedAt}）：记录时间见各行，不是当前世界事实。`}
+              ? `这是上次读到的内容（读取于 ${memory.observedAt}）；每条记录自己的时间见下面。以前发生的事不会因为现在读它就变成现在。`
+              : `读到于 ${memory.observedAt}；每条记录自己的时间见下面。以前发生的事不代表现在。`}
           </p>
           <p className={styles.caveat}>{SOURCE_NOTE}</p>
           {memory.activeRunExcluded ? (
             <p className={styles.note} data-testid="memory-active-run">
-              当前有能确认正在运行的客户端；这次读数把它的那次运行从目标历史和上次会话里排除了，所以这两处都不会把这次运行当成过去。
+              现在能确认有一次会话正在跑。下面「目标最近的尝试」和「上次会话」都没有把这次运行算进去，免得把正在发生的事当成过去。
             </p>
           ) : null}
 
@@ -122,7 +122,7 @@ export function MemoryPanel({
           <section className={styles.section} data-testid="memory-places">
             <h3 className={styles.sectionHead}>去过的地点</h3>
             <p className={styles.rule} data-testid="memory-places-rule">
-              这些是 Kin 过去的步骤在哪个方块位置得出结论的记录，来自账本；它们是历史读数，不是 Kin 当前的位置，也不表示那里现在还有什么。
+              这些是以前做动作时在哪个位置得出结论的记录。不是他现在的位置，也不表示那里现在还有什么。
             </p>
             {"gap" in memory.places ? (
               <p className={styles.empty} data-testid="memory-places-gap">
@@ -136,7 +136,7 @@ export function MemoryPanel({
           <section className={styles.section} data-testid="memory-goal-history">
             <h3 className={styles.sectionHead}>这个目标最近的尝试</h3>
             <p className={styles.rule} data-testid="memory-goal-history-rule">
-              按下次托管运行会使用的目标产物，在账本里找最近的步骤，回答为这个目标试过什么、停在哪。它是历史读数，不是当前世界或背包，也不是动作许可。原因太长时只带前 240 字，完整文本仍在这一行记录的账本位置上。每一步的决策时处境，是那一步被选中时读到的身体，不是现在的身体。
+              按下次启动会用的目标，找最近的尝试，看他为这个目标试过什么、停在哪。这是以前的事，不代表现在的世界或背包，也不表示他可以照着继续做。原因太长时只显示前 240 字，完整内容还在那条记录里。每一步的「做决定时的身体」是当时读到的，不是现在。
             </p>
             <GoalHistorySection anchor={memory.goalAnchor} history={memory.goalHistory} />
           </section>
@@ -144,7 +144,7 @@ export function MemoryPanel({
           <section className={styles.section} data-testid="memory-last-session">
             <h3 className={styles.sectionHead}>上次会话</h3>
             <p className={styles.rule} data-testid="memory-last-session-rule">
-              这是账本里最近一次会话在结束前写下的最后阶段和输入释放事实。它是历史读数，不是当前会话状态，也不是继续动作的许可。
+              这是最近一次会话结束前写下的最后一步和按键处理结果。它不代表现在的会话状态，也不表示他可以接着做。
             </p>
             {"gap" in memory.lastSession ? (
               <p className={styles.empty} data-testid="memory-last-session-gap">
@@ -167,12 +167,12 @@ export function emptyText(kind: "承诺" | "人物结论", status: MemoryPacketS
       return "";
     case "not_retrieved":
       return kind === "承诺"
-        ? "账本里还没有可读的承诺记录。这是历史读数，不代表 Kin 现在没有新目标。"
-        : "账本里还没有可读的人物结论。这是历史读数，不代表 Kin 对谁都没有判断。";
+        ? "运行记录里还没有可读的承诺记录。这是以前的记录，不代表 Kin 现在没有新目标。"
+        : "运行记录里还没有可读的人物结论。这是以前的记录，不代表 Kin 对谁都没有判断。";
     case "ledger_missing":
-      return `账本文件不存在，读不到${kind}记录。这不等于没有记录。`;
+      return `运行记录文件不存在，读不到${kind}记录。这不等于没有记录。`;
     case "ledger_unavailable":
-      return `账本打不开，读不到${kind}记录。这不等于没有记录。`;
+      return `运行记录打不开，读不到${kind}记录。这不等于没有记录。`;
   }
 }
 
@@ -183,9 +183,9 @@ export function statusLabel(status: MemoryPacketStatus): string {
     case "not_retrieved":
       return "还没有记录";
     case "ledger_missing":
-      return "账本不存在";
+      return "运行记录不存在";
     case "ledger_unavailable":
-      return "账本不可读";
+      return "运行记录不可读";
   }
 }
 
@@ -279,7 +279,7 @@ function PlacesSection({ packet }: { readonly packet: PlaceMemory }) {
           <>
             {"范围：当前保存的服务器目标（档案名 "}
             <code>{packet.anchor.value}</code>
-            {"）。同一个档案只说明连的是同一个目标，不能说明是同一个存档；账本里没有能区分同一目标背后两个存档的事实。"}
+            {"）。同一个档案只说明连的是同一个目标，不能说明是同一个存档；运行记录里没有能区分同一目标背后两个存档的事实。"}
           </>
         )}
       </p>
@@ -310,9 +310,9 @@ export function placeStatusLabel(status: PlacePacketStatus): string {
     case "world_unknown":
       return "当前世界未命名";
     case "ledger_missing":
-      return "账本不存在";
+      return "运行记录不存在";
     case "ledger_unavailable":
-      return "账本不可读";
+      return "运行记录不可读";
   }
 }
 
@@ -321,13 +321,13 @@ export function emptyPlaceText(status: PlacePacketStatus): string {
     case "found":
       return "";
     case "not_retrieved":
-      return "账本里还没有这个服务器目标下的地点记录。这是历史读数，不代表 Kin 没去过别处。";
+      return "运行记录里还没有这个服务器目标下的地点记录。这是以前的记录，不代表 Kin 没去过别处。";
     case "world_unknown":
       return "当前没有可用的服务器目标，读不到属于它的地点；这不等于 Kin 没去过任何地方。";
     case "ledger_missing":
-      return "账本文件不存在，读不到地点记录。这不等于没有记录。";
+      return "运行记录文件不存在，读不到地点记录。这不等于没有记录。";
     case "ledger_unavailable":
-      return "账本打不开，读不到地点记录。这不等于没有记录。";
+      return "运行记录打不开，读不到地点记录。这不等于没有记录。";
   }
 }
 
@@ -336,13 +336,13 @@ export function goalHistoryStatusLabel(status: GoalHistoryStatus): string {
     case "found":
       return "读到了记录";
     case "not_retrieved":
-      return "账本里还没有这个产物的步骤";
+      return "运行记录里还没有这个产物的步骤";
     case "no_anchor":
       return "没有查找锚点";
     case "ledger_missing":
-      return "账本不存在";
+      return "运行记录不存在";
     case "ledger_unavailable":
-      return "账本不可读";
+      return "运行记录不可读";
   }
 }
 
@@ -351,13 +351,13 @@ export function goalHistoryEmptyText(status: GoalHistoryStatus): string {
     case "found":
       return "";
     case "not_retrieved":
-      return "账本里还没有按这个产物记录的步骤。这不等于从来没试过，只等于账本里没有这样的行。";
+      return "运行记录里还没有按这个产物记录的步骤。这不等于从来没试过，只等于运行记录里没有这样的行。";
     case "no_anchor":
       return "没有目标产物，所以这次没有查历史。";
     case "ledger_missing":
-      return "账本文件不存在，读不到目标历史。这不等于没有记录。";
+      return "运行记录文件不存在，读不到目标历史。这不等于没有记录。";
     case "ledger_unavailable":
-      return "账本打不开，读不到目标历史。这不等于没有记录。";
+      return "运行记录打不开，读不到目标历史。这不等于没有记录。";
   }
 }
 
@@ -374,7 +374,7 @@ export function goalResultLabel(result: string): string {
     case "STARTED":
       return "已开始，尚未完成";
     default:
-      return "账本里记下的结果词";
+      return "运行记录里记下的结果词";
   }
 }
 
@@ -470,7 +470,7 @@ function GoalHistorySection({
  */
 export function goalSurvivalText(phase: string | null): string {
   if (phase === null) {
-    return "这一行早于该成员，台账没有记下决策时的身体读数，不补造。";
+    return "这一行早于该成员，运行记录没有记下决策时的身体读数，不补造。";
   }
   if (phase === "") {
     return "这一步没有决策时的身体读数（脚本计划或决定没有建立在读数上）。";
@@ -505,7 +505,7 @@ function GoalHistoryRow({ record }: { readonly record: GoalHistoryRecord }) {
       </p>
       <p className={styles.meta}>
         关联：{goalAssociationText(record.association)} · 记录于 {record.observedAtUtc} · 运行{" "}
-        {record.runId ?? "未记录"} · 账本位置 {record.eventPosition}
+        {record.runId ?? "未记录"} · 运行记录位置 {record.eventPosition}
       </p>
     </li>
   );
@@ -516,13 +516,13 @@ export function lastSessionStatusLabel(status: LastSessionStatus): string {
     case "found":
       return "读到了记录";
     case "not_retrieved":
-      return "账本里还没有会话记录";
+      return "运行记录里还没有会话记录";
     case "invalid_record":
       return "会话记录不可读";
     case "ledger_missing":
-      return "账本不存在";
+      return "运行记录不存在";
     case "ledger_unavailable":
-      return "账本不可读";
+      return "运行记录不可读";
   }
 }
 
@@ -531,13 +531,13 @@ export function lastSessionEmptyText(status: LastSessionStatus): string {
     case "found":
       return "";
     case "not_retrieved":
-      return "账本里还没有可读的会话记录。这不等于 Kin 没有启动过会话。";
+      return "运行记录里还没有可读的会话记录。这不等于 Kin 没有启动过会话。";
     case "invalid_record":
-      return "账本里有会话记录，但这一条连字段或摘要校验都过不了，不补造阶段或释放状态。";
+      return "运行记录里有会话记录，但这一条连字段或摘要校验都过不了，不补造阶段或释放状态。";
     case "ledger_missing":
-      return "账本文件不存在，读不到会话记录。这不等于没有记录。";
+      return "运行记录文件不存在，读不到会话记录。这不等于没有记录。";
     case "ledger_unavailable":
-      return "账本打不开，读不到会话记录。这不等于没有记录。";
+      return "运行记录打不开，读不到会话记录。这不等于没有记录。";
   }
 }
 
@@ -571,11 +571,11 @@ export function sessionPhaseLabel(phase: RecordedSessionPhase): string {
 export function inputReleaseText(release: InputRelease): string {
   switch (release) {
     case "nothing_held":
-      return "输入释放：这次运行没有授予过输入租约。";
+      return "输入释放：这次运行没有授予过操作权。";
     case "released_recorded":
-      return "输入释放：账本记下了释放命令；客户端是否收到确认不在这条记录里。";
+      return "输入释放：运行记录记下了释放命令；客户端是否收到确认不在这条记录里。";
     case "not_released":
-      return "输入释放：这次运行授予过输入租约，但没有记下释放；当时按住的键可能还按着。";
+      return "输入释放：这次运行授予过操作权，但没有记下释放；当时按住的键可能还按着。";
     case "unknown":
       return "输入释放：租约记录不完整，无法判断当时有没有按键被按住。";
   }
@@ -627,7 +627,7 @@ function LastSessionSection({ packet }: { readonly packet: LastSessionMemory }) 
           </p>
           {packet.worldIdentity === "unconfirmed" ? (
             <p className={styles.rule} data-testid="memory-last-session-identity">
-              同一档案不能说明是同一个存档；账本里没有能区分同一目标背后两个存档的事实。
+              同一档案不能说明是同一个存档；运行记录里没有能区分同一目标背后两个存档的事实。
             </p>
           ) : null}
         </>

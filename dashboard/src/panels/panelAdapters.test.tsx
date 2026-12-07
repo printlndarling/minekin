@@ -141,7 +141,7 @@ describe("alerts 的三种事实（两个适配器同表）", () => {
     expect(noSource.mock).toEqual(noSource.gateway);
 
     const emptyRender = render(<AlertsPanel envelope={emptySource.gateway} isLoading={false} failure={null} />);
-    expect(emptyRender.getByTestId("alerts-empty")).toHaveTextContent("没有告警");
+    expect(emptyRender.getByTestId("alerts-empty")).toHaveTextContent("现在没有提醒");
     expect(emptyRender.queryByTestId("alerts-no-source")).toBeNull();
     const emptyText = emptyRender.container.textContent;
     emptyRender.unmount();
@@ -157,7 +157,7 @@ describe("alerts 的三种事实（两个适配器同表）", () => {
   it("真实 Gateway 的 not_wired 信封渲染为「无告警源」而非「没有告警」", () => {
     render(
       <AlertsPanel
-        envelope={{ status: "not_wired", reason: "Core 无告警源：只有台账事件与 run document 的拒止计数，哪些算告警属产品决定。", alerts: [] }}
+        envelope={{ status: "not_wired", reason: "Core 无告警源：只有运行记录事件与 run document 的拒止计数，哪些算告警属产品决定。", alerts: [] }}
         isLoading={false}
         failure={null}
       />,

@@ -25,7 +25,7 @@ describe("受管启动", () => {
     (read === "session-job" ? jobRead : serverRead).mockRejectedValue(new Error("disconnected"));
     await client.refetchQueries({ queryKey: [read, adapter.describe().id] });
     await waitFor(() => expect(screen.getByTestId("session-start-submit")).toBeDisabled());
-    expect(await screen.findByRole("alert")).toHaveTextContent(read === "session-job" ? "启动状态读取失败" : "服务器设置读取失败");
+    expect(await screen.findByRole("alert")).toHaveTextContent(read === "session-job" ? "读不到启动进度" : "读不到服务器设置");
     jobRead.mockImplementation(originalJob);
     serverRead.mockImplementation(originalServer);
     await client.refetchQueries({ queryKey: [read, adapter.describe().id] });
@@ -46,13 +46,13 @@ describe("受管启动", () => {
     const key = ["server", adapter.describe().id];
     const old = client.getQueryData<ReadResult<ServerConfigInfo>>(key)!;
     if (!old.ok) throw new Error("missing config");
-    client.setQueryData(key, { ...old, value: { ...old.value, revision: 2 } });
-    await waitFor(() => expect(screen.getByText(/修订 2/)).toBeInTheDocument());
-    expect(screen.getByTestId("session-start-submit")).toHaveTextContent("提交中");
+    client.setQueryData(key, { ...old, value: { ...old.value, revision: 2, fields: { ...old.value.fields!, port: 25567 } } });
+    await waitFor(() => expect(screen.getByText(/127\.0\.0\.1:25567/)).toBeInTheDocument());
+    expect(screen.getByTestId("session-start-submit")).toHaveTextContent("正在启动");
     expect(screen.getByTestId("session-start-confirm")).toBeDisabled();
     // Even restoring the former revision must not revive the old response.
     client.setQueryData(key, old);
-    await waitFor(() => expect(screen.getByText(/修订 1/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/127\.0\.0\.1:25566/)).toBeInTheDocument());
     expect(screen.getByTestId("session-start-confirm")).toBeDisabled();
     resolve(ok({ jobId: "a".repeat(32), phase: "preparing" }, "mock", "mock://start"));
     await waitFor(() => expect(screen.getByTestId("session-start-submit")).not.toHaveTextContent("提交中"));
@@ -71,8 +71,8 @@ describe("受管启动", () => {
     render(<QueryClientProvider client={client}><SessionStartPanel adapter={adapter} /></QueryClientProvider>);
     const status = await screen.findByTestId("session-job-status");
     expect(status).toHaveTextContent("failed");
-    expect(status).toHaveTextContent("客户端退出码 -9");
-    if (outcome === "BRIDGE_LOST") expect(status).toHaveTextContent("Bridge 释放确认不可用");
+    expect(status).toHaveTextContent("游戏进程退出码 -9");
+    if (outcome === "BRIDGE_LOST") expect(status).toHaveTextContent("和游戏的连接断了");
     expect(start).not.toHaveBeenCalled();
   });
   it("只在显式确认后发出有界请求，模拟适配器拒绝真实启动", async () => {

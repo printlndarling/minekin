@@ -60,6 +60,16 @@ RUN curl -fsSL -o /tmp/sqlite.tar.gz \
  && make install >/dev/null \
  && rm -rf "/tmp/${SQLITE_DIRECTORY}" /tmp/sqlite.tar.gz
 
+# The live picture's frame source. `tools/live_view_stream.py` runs ffmpeg's
+# x11grab on the display the client already renders into and hands the JPEG
+# frames to the dashboard over one loopback port. This is a separate layer from
+# the base packages above so adding it does not rebuild the SQLite library, which
+# is the expensive step; the package itself is the distribution's, like xvfb and
+# mesa beside it.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+
 # The virtual display the client renders into. 1280x720x24 is enough for the
 # client window and keeps the software rasteriser's fill rate honest.
 ENV DISPLAY=:99 \

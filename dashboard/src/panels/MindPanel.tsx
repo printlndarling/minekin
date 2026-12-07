@@ -21,17 +21,17 @@ import styles from "./mind.module.css";
 
 function goalPlanLine(goal: GoalInfo | null): string {
   if (goal === null || !goal.configured) return "";
-  if (goal.plan !== null) return `目录推得的合成计划共 ${goal.plan.length} 个步骤；完整步骤在任务页。`;
-  return "当前没有可投影的合成计划；边界与原因在任务页。";
+  if (goal.plan !== null) return `照这个目标，需要 ${goal.plan.length} 步；完整步骤在「目标」页。`;
+  return "现在列不出做法；原因在「目标」页。";
 }
 
 function packetLine(packet: CommitmentMemory | BeliefMemory, kind: "承诺" | "人物结论"): string {
-  const counts = [`带出 ${packet.records.length} 条，包的上限 ${packet.recordLimit} 条`];
+  const counts = [`这次读到 ${packet.records.length} 条，最多读 ${packet.recordLimit} 条`];
   if (packet.recordsOmittedWithinScan > 0) {
-    counts.push(`窗口内另有 ${packet.recordsOmittedWithinScan} 条未带入`);
+    counts.push(`另有 ${packet.recordsOmittedWithinScan} 条这次没有读`);
   }
   if (packet.skippedUnreadable > 0) {
-    counts.push(`跳过 ${packet.skippedUnreadable} 条不可读的行`);
+    counts.push(`跳过 ${packet.skippedUnreadable} 条读不懂的记录`);
   }
   return `${kind}：${statusLabel(packet.status)}；${counts.join("；")}。`;
 }
@@ -47,8 +47,8 @@ export function MindGoalPanel({
 
   return (
     <Panel
-      title="心智 · 当前目标"
-      note="这是下次运行会使用的目标，不是实时进度；完整里程碑与合成计划在任务页。"
+      title="他现在的目标"
+      note="这是下次启动会照着做的目标，不是这一刻的进度。完整的步骤在「目标」页。"
       testId="panel-mind-goal"
     >
       {isLoading && goal === null ? (
@@ -59,7 +59,7 @@ export function MindGoalPanel({
 
       {failure !== null && goal === null ? (
         <p className={styles.readFailure} data-testid="mind-goal-read-failure">
-          目标读数失败（{failure.kind}）：{failure.message}
+          这次没有读到目标：{failure.message}
         </p>
       ) : null}
 
@@ -67,8 +67,8 @@ export function MindGoalPanel({
         <>
           <p className={styles.freshness} data-testid="mind-goal-freshness">
             {readingIsStale(goal.observedAt, goal.staleAfterMs, nowMs)
-              ? "读数已陈旧：以最新一次成功读取为准。"
-              : `读数新鲜（观测于 ${goal.observedAt}）。`}
+              ? "这是上次读到的内容，之后没有更新。"
+              : `读到于 ${goal.observedAt}。`}
           </p>
 
           <GoalErrorNotes goal={goal} testIdPrefix="mind-goal" className={styles.readFailure} />
@@ -76,7 +76,7 @@ export function MindGoalPanel({
           {goal.configured === false ? (
             goal.loadError === null && goal.environmentError === null && goal.goalError === null ? (
               <p className={styles.empty} data-testid="mind-goal-empty">
-                还没有可用的目标产物。配置页保存的目标会在下次运行使用；启动环境里设置的目标项优先。
+                还没有可用的目标产物。设置页保存的目标会在下次启动时使用；启动时另外设置的值优先。
               </p>
             ) : null
           ) : (
@@ -131,8 +131,8 @@ export function MindMemoryPanel({
 
   return (
     <Panel
-      title="心智 · 记忆来源"
-      note="只报承诺与人物结论两包的状态与条数；完整内容（含地点）在记忆页。这些都是 Core 写下的历史记录，不是当前世界事实。"
+      title="他记住的事"
+      note="只报承诺和对人的看法各有几条；详细内容在「记忆」页。这些都是以前记下的，不代表现在仍然如此。"
       testId="panel-mind-memory"
     >
       {isLoading && memory === null ? (
@@ -143,7 +143,7 @@ export function MindMemoryPanel({
 
       {failure !== null && memory === null ? (
         <p className={styles.readFailure} data-testid="mind-memory-read-failure">
-          记忆读数失败（{failure.kind}）：{failure.message}
+          这次没有读到记忆：{failure.message}
         </p>
       ) : null}
 
@@ -168,12 +168,12 @@ export function MindMemoryPanel({
           ) : null}
 
           <p className={styles.note} data-testid="mind-memory-note">
-            完整内容（含地点、目标尝试与上次会话）在「记忆 · 承诺、信念与地点」页；这些是历史记录，不是当前事实，也不是动作许可。
+            详细内容（包括地点、做过的尝试和上次会话）在「记忆」页。以前记下的事不代表现在，也不表示他可以照着继续做什么。
           </p>
           <p className={styles.freshness}>
             {readingIsStale(memory.observedAt, memory.staleAfterMs, nowMs)
-              ? `历史读数已陈旧（本次读取于 ${memory.observedAt}）：记录时间见记忆页。`
-              : `本次读取于 ${memory.observedAt}；记录时间见记忆页。`}
+              ? `这是上次读到的内容（读取于 ${memory.observedAt}）；每条记录自己的时间在「记忆」页。`
+              : `读到于 ${memory.observedAt}；每条记录自己的时间在「记忆」页。`}
           </p>
         </>
       )}
@@ -184,24 +184,24 @@ export function MindMemoryPanel({
 export function MindBoundariesPanel({ liveView }: { readonly liveView: Signal<MediaStreamRef> }) {
   return (
     <Panel
-      title="心智 · 读数边界"
-      note="这一页只把已写入账本的决策和结果放在一起，不提供实时思维流。"
+      title="这一页看不到什么"
+      note="这里只是把已经记下的决定和结果放在一起。没有实时思维流可看。"
       testId="panel-mind-boundaries"
     >
       {isKnown(liveView) ? (
         <p className={styles.note} data-testid="mind-live-view">
-          实况画面：{liveView.value.transport}。
+          实时画面：{liveView.value.transport}。
         </p>
       ) : (
         <p className={styles.note} data-testid="mind-live-view">
-          实况画面未接入：{liveView.reason}
+          没有实时画面：{liveView.reason}
         </p>
       )}
       <p className={styles.note} data-testid="mind-thought-stream">
-        没有实时思维流：账本只记录每一步的决策来源、结果和原因，这一页不补造没有写下的过程。
+        没有实时思维流。记录里只有每一步的决定来源、结果和原因；没写下的过程，这里不补。
       </p>
       <p className={styles.note}>
-        身体读数和技能步是已记录的观察与结果，不是当前世界状态，也不构成继续动作的许可。
+        身体数字和动作结果是当时记下的，不代表现在，也不表示他可以继续做下一个动作。
       </p>
     </Panel>
   );

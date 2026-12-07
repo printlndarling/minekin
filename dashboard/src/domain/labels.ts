@@ -47,7 +47,7 @@ export const SIGNAL_STATUS_LABELS: Record<SignalStatus, string> = {
 export const FRESHNESS_LABELS: Record<Freshness, string> = {
   fresh: "实时",
   stale: "陈旧",
-  no_observation_time: "无观测时间",
+  no_observation_time: "没有看到的时间",
   not_applicable: "—",
 };
 

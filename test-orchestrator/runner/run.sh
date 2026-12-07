@@ -58,6 +58,23 @@ if [[ -n "${MINEKIN_RUNNER_PUBLISH:-}" ]]; then
     PUBLISH_ARGS=(-p "127.0.0.1:${MINEKIN_RUNNER_PUBLISH}:${MINEKIN_RUNNER_PUBLISH}")
 fi
 
+# The live view is a second published port, and it is kept separate from the read
+# model's because the two services are separate processes that come and go on their
+# own clocks. The same rule applies to it: a port number, host side written as
+# 127.0.0.1 here. Two names for one port would ask docker for the same binding twice,
+# so that combination is refused rather than left to docker's error message.
+if [[ -n "${MINEKIN_RUNNER_LIVE_PORT:-}" ]]; then
+    if [[ ! "${MINEKIN_RUNNER_LIVE_PORT}" =~ ^[1-9][0-9]{0,4}$ ]]; then
+        echo "MINEKIN_RUNNER_LIVE_PORT must be one port number, and it is published on 127.0.0.1 only: ${MINEKIN_RUNNER_LIVE_PORT}" >&2
+        exit 2
+    fi
+    if [[ "${MINEKIN_RUNNER_LIVE_PORT}" == "${MINEKIN_RUNNER_PUBLISH:-}" ]]; then
+        echo "MINEKIN_RUNNER_LIVE_PORT and MINEKIN_RUNNER_PUBLISH name the same port; each published service needs its own." >&2
+        exit 2
+    fi
+    PUBLISH_ARGS+=(-p "127.0.0.1:${MINEKIN_RUNNER_LIVE_PORT}:${MINEKIN_RUNNER_LIVE_PORT}")
+fi
+
 # Start the container in the background under a name the caller can stop, for the
 # one shape where a single command has to bring a service up, use it, and take it
 # down again on the way out — the browsable Dashboard, which reads the published
@@ -308,6 +325,10 @@ if [[ "${1:-}" == "domain" ]]; then
         # credential: the listener binds loopback inside the container, and unset means no
         # listener at all, so every other case is unaffected byte for byte.
         -e MINEKIN_DOMAIN_FAKE_MODEL_PORT
+        # The live view's two names: whether this run starts the window capture, and
+        # which port it serves on. Unset starts nothing, which is every run that did
+        # not ask to be watched.
+        -e MINEKIN_DOMAIN_LIVE_VIEW -e MINEKIN_DOMAIN_LIVE_VIEW_PORT
         -e MINEKIN_PERSONA_SEED
         # The version-knowledge archive, opened by the session this container runs: a path
         # and an optional trusted digest, never a credential. Unset leaves the composition

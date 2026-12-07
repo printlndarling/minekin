@@ -9,7 +9,7 @@ import { decodeTimelinePayload } from "../adapters/gatewayAdapter";
  * already serves: `title` is Core's event-type name and `sourceRef` carries the
  * ledger position. These tests pin the two properties that make the panel
  * trustworthy — an old attempt must not credit the current one, and a row that
- * never happened must stay 未观测 rather than being drawn as a greyed-out step.
+ * never happened must stay 没读到 rather than being drawn as a greyed-out step.
  */
 
 function row(position: number, title: string, detail: string | null = null, kind: TimelineKind = "session", outcome: TimelineOutcome = "applied"): TimelineEvent {
@@ -43,7 +43,7 @@ describe("会话进度派生", () => {
     expect(state(progress, "launch")).toBe("observed");
     expect(state(progress, "exit")).toBe("observed");
     expect(state(progress, "join")).toBe("absent");
-    expect(progress.terminal).toEqual({ label: "客户端已离场", at: "2000-01-01T00:00:05Z", detail: null, failed: false });
+    expect(progress.terminal).toEqual({ label: "游戏客户端退出", at: "2000-01-01T00:00:05Z", detail: null, failed: false });
     expect(progress.granted).toBe(0);
     expect(progress.refused).toBe(0);
   });
@@ -80,20 +80,20 @@ describe("会话进度派生", () => {
     const withoutNew = deriveSessionProgress(oldAttempt);
     expect(withoutNew.attemptStartedAt).toBe(row(1, "").at);
     expect(state(withoutNew, "playable")).toBe("observed");
-    expect(withoutNew.terminal?.label).toBe("客户端已离场");
+    expect(withoutNew.terminal?.label).toBe("游戏客户端退出");
   });
 
   it("启动失败带 Core 的 reason：终具名失败并原样带出细节", () => {
     const progress = deriveSessionProgress([row(7, "SessionProcessStarted"), row(8, "SessionProcessFailed", "reason=launcher_exit_2", "fault", "rejected")]);
-    expect(progress.terminal).toEqual({ label: "客户端启动失败", at: row(8, "").at, detail: "reason=launcher_exit_2", failed: true });
+    expect(progress.terminal).toEqual({ label: "游戏客户端没有启动", at: row(8, "").at, detail: "reason=launcher_exit_2", failed: true });
     expect(state(progress, "hello")).toBe("absent");
   });
 
-  it("中断与离场同时存在时按台账位置取更晚的那条", () => {
+  it("中断与离场同时存在时按运行记录位置取更晚的那条", () => {
     const interruptedLast = deriveSessionProgress([row(1, "ClientProcessExited"), row(2, "SessionInterrupted", "reason=watchdog")]);
-    expect(interruptedLast.terminal).toMatchObject({ label: "会话被中断", failed: true, detail: "reason=watchdog" });
+    expect(interruptedLast.terminal).toMatchObject({ label: "会话中断了", failed: true, detail: "reason=watchdog" });
     const exitedLast = deriveSessionProgress([row(1, "SessionInterrupted", "reason=watchdog"), row(2, "ClientProcessExited")]);
-    expect(exitedLast.terminal?.label).toBe("客户端已离场");
+    expect(exitedLast.terminal?.label).toBe("游戏客户端退出");
   });
 
   it("租约按次计数，拒止原因去重排序后原样暴露", () => {
@@ -153,7 +153,7 @@ describe("会话进度派生", () => {
     expect(state(progress, "join")).toBe("observed");
   });
 
-  it("空台账 ⇒ 无行、无最远阶段、无终态", () => {
+  it("空运行记录 ⇒ 无行、无最远阶段、无终态", () => {
     const progress = deriveSessionProgress([]);
     expect(progress.hasRows).toBe(false);
     expect(progress.furthest).toBeNull();

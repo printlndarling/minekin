@@ -12,6 +12,12 @@ import react from "@vitejs/plugin-react";
 // the Gateway on a port the operator picks.
 const gatewayTarget = process.env.MINEKIN_GATEWAY_TARGET ?? "http://127.0.0.1:8787";
 
+// The demo's game-window stream. The demo publishes it on the host's loopback, and
+// this dev server (also a host process) forwards `/live/*` there. When no run is
+// serving a picture the upstream refuses the connection and the dashboard shows
+// that absence in words, not a broken image.
+const liveTarget = process.env.MINEKIN_LIVE_TARGET ?? "http://127.0.0.1:8790";
+
 // The same forward for `vite dev` and `vite preview`, so the built panel the demo
 // ships reads a live Gateway the same way the dev server does.
 //
@@ -30,19 +36,27 @@ const gatewayProxy = {
   },
 };
 
+const liveProxy = {
+  "/live": {
+    target: liveTarget,
+    changeOrigin: false,
+    rewrite: (path: string) => path.replace(/^\/live/, ""),
+  },
+};
+
 export default defineConfig({
   plugins: [react()],
   server: {
     host: "127.0.0.1",
     port: 5175,
     strictPort: false,
-    proxy: gatewayProxy,
+    proxy: { ...gatewayProxy, ...liveProxy },
   },
   preview: {
     host: "127.0.0.1",
     port: 5176,
     strictPort: false,
-    proxy: gatewayProxy,
+    proxy: { ...gatewayProxy, ...liveProxy },
   },
   test: {
     environment: "jsdom",

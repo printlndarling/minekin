@@ -98,7 +98,7 @@ export function createMockAdapter(scenario: MockScenarioId, latencyMs: number): 
     kind: "mock",
     label: `模拟数据 · ${meta?.label ?? scenario}`,
     mock: true,
-    note: meta?.note ?? "无 Gateway 基址：使用明确标注的模拟读数，绝不当作活体 Kin 呈现。",
+    note: meta?.note ?? "这是演示数据，不是正在玩的 Kin。",
   });
 
   const settle = async (): Promise<void> => {

@@ -217,7 +217,7 @@ describe("gateway 身份读取与改名（真实传输 + CSRF 回显）", () => 
     });
   });
 
-  it("身份 GET 少一个字段即整读判红，不部分填充", async () => {
+  it("身份 GET 少一项即整读判红，不部分填充", async () => {
     const wire = buildMockIdentity("fields_unknown", Date.now());
     delete wire.uuidCanonical;
     await withFetch((async () => jsonResponse(wire)) as typeof fetch, async () => {

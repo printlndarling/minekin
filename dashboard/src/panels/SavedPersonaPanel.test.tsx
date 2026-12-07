@@ -20,9 +20,9 @@ describe("已保存人格的只读查看", () => {
     const panel = screen.getByTestId("panel-saved-persona");
     expect(panel).toHaveTextContent("好奇心");
     expect(panel).toHaveTextContent("9 / 9");
-    expect(screen.getByRole("list", { name: "价值优先顺序" }).firstChild).toHaveTextContent("探索");
-    expect(panel).toHaveTextContent("不是技能熟练度或成功概率");
-    expect(panel).toHaveTextContent("不证明模型已表现出相应行为");
+    expect(screen.getByRole("list", { name: "他更看重什么" }).firstChild).toHaveTextContent("探索");
+    expect(panel).toHaveTextContent("不是熟练度，也不是成功率");
+    expect(panel).toHaveTextContent("也不代表模型真的已经这样表现过");
     expect(screen.queryByRole("button")).toBeNull();
   });
 

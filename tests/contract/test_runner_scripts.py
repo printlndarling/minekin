@@ -6114,14 +6114,16 @@ PUBLISH_BINDING = "127.0.0.1:8787:8787"
 PUBLISH_REFUSALS = ("0", "878700000", "5175:8787", "0.0.0.0:8787", "127.0.0.1:8787:8787", "8p")
 
 
-def run_sh_docker_argv(tmp_path: Path, *, publish: str | None) -> subprocess.CompletedProcess[str]:
+def run_sh_docker_argv(
+    tmp_path: Path, *, publish: str | None, live: str | None = None
+) -> subprocess.CompletedProcess[str]:
     """Hand the shipped `run.sh` a `docker` that only records the argv it was given.
 
     Nothing is contacted and no container starts: the stub prints one `ARG:<word>` line per
     argument, so what comes back is the `docker run` line the real script would have run.
-    The knob is stripped from the inherited environment unless this row sets it, for the
-    same reason `run_shelled` strips the control names — a value left over from whoever ran
-    pytest would arm a publish that a reading means to leave asleep.
+    Each published-port knob is stripped from the inherited environment unless this row
+    sets it, for the same reason `run_shelled` strips the control names — a value left
+    over from whoever ran pytest would arm a publish that a reading means to leave asleep.
     """
 
     work = tmp_path / "publish"
@@ -6134,8 +6136,11 @@ def run_sh_docker_argv(tmp_path: Path, *, publish: str | None) -> subprocess.Com
 
     environment = dict(os.environ)
     environment.pop("MINEKIN_RUNNER_PUBLISH", None)
+    environment.pop("MINEKIN_RUNNER_LIVE_PORT", None)
     if publish is not None:
         environment["MINEKIN_RUNNER_PUBLISH"] = publish
+    if live is not None:
+        environment["MINEKIN_RUNNER_LIVE_PORT"] = live
     environment["PATH"] = os.pathsep.join([str(work), environment["PATH"]])
 
     bash = shutil.which("bash")
@@ -6192,6 +6197,63 @@ def test_the_publish_knob_arms_one_loopback_binding_and_nothing_else(tmp_path: P
         assert recorded_docker_argv(refused) == [], f"{value!r} reached docker anyway"
 
 
+#: What `run.sh` builds for the live picture's port. Same host-half rule as the read
+#: model's: the script writes 127.0.0.1, so the knob cannot name an interface.
+LIVE_BINDING = "127.0.0.1:8790:8790"
+
+
+def test_the_live_view_knob_arms_its_own_loopback_binding(tmp_path: Path) -> None:
+    """The dashboard's game picture needs a second port, and this is its only door.
+
+    The read model and the live stream are separate processes on separate clocks, so
+    one published port cannot serve both. These readings hold the second door to the
+    same rule as the first, and to one more of its own:
+
+    * Unset, no `-p` at all: a run that did not ask for the picture binds nothing.
+    * Asked for a port, exactly `-p 127.0.0.1:8790:8790` is added and every other word
+      is the unset row's argv unchanged.
+    * Asked for both, both pairs appear and neither displaces the other.
+    * The same value for both is refused by name: docker would be asked for one host
+      binding twice, and the second service would never come up.
+    * Anything that names an interface, a port pair, or port zero is refused before
+      docker is reached, exactly like the read model's knob.
+    """
+
+    quiet = run_sh_docker_argv(tmp_path, publish=None)
+    assert quiet.returncode == 0, quiet.stderr
+    quiet_argv = recorded_docker_argv(quiet)
+    assert quiet_argv, f"run.sh never reached docker: {quiet.stderr}"
+    assert "-p" not in quiet_argv
+
+    only_live = run_sh_docker_argv(tmp_path, publish=None, live="8790")
+    assert only_live.returncode == 0, only_live.stderr
+    live_argv = recorded_docker_argv(only_live)
+    assert live_argv[live_argv.index("-p") + 1] == LIVE_BINDING
+    assert [word for word in live_argv if word not in ("-p", LIVE_BINDING)] == quiet_argv
+
+    both = run_sh_docker_argv(tmp_path, publish="8787", live="8790")
+    assert both.returncode == 0, both.stderr
+    both_argv = recorded_docker_argv(both)
+    assert [both_argv[i + 1] for i, word in enumerate(both_argv) if word == "-p"] == [
+        PUBLISH_BINDING,
+        LIVE_BINDING,
+    ]
+    assert [
+        word for word in both_argv if word not in ("-p", PUBLISH_BINDING, LIVE_BINDING)
+    ] == quiet_argv
+
+    for value in PUBLISH_REFUSALS:
+        refused = run_sh_docker_argv(tmp_path, publish=None, live=value)
+        assert refused.returncode == 2, f"{value!r} was accepted: rc {refused.returncode}"
+        assert "MINEKIN_RUNNER_LIVE_PORT" in refused.stderr, refused.stderr
+        assert recorded_docker_argv(refused) == [], f"{value!r} reached docker anyway"
+
+    clash = run_sh_docker_argv(tmp_path, publish="8787", live="8787")
+    assert clash.returncode == 2, f"one port for two services was accepted: {clash.stdout}"
+    assert "MINEKIN_RUNNER_LIVE_PORT" in clash.stderr and "MINEKIN_RUNNER_PUBLISH" in clash.stderr
+    assert recorded_docker_argv(clash) == [], "the clashing pair reached docker"
+
+
 #: Which of the two roots a LAN volume's read model serves. The volume holds both, and
 #: only one of them is the client the demo operated.
 LAN_GATEWAY_DEFAULT_ROOT = "kin-lan-join"
@@ -6240,6 +6302,10 @@ exit 0
 DEMO_GATEWAY_ENV_NAMES = (
     "MINEKIN_SERVER_JAR",
     "MINEKIN_RUNNER_PUBLISH",
+    "MINEKIN_RUNNER_LIVE_PORT",
+    "MINEKIN_DEMO_LIVE_VIEW",
+    "MINEKIN_DEMO_LIVE_PORT",
+    "MINEKIN_PANEL_LIVE_TARGET",
     "MINEKIN_DEMO_VOLUME",
     "MINEKIN_DEMO_KIN",
     "MINEKIN_DEMO_GATEWAY_PORT",
@@ -6556,6 +6622,10 @@ PANEL_ENV_NAMES = (
     "MINEKIN_PANEL_WAIT_SECONDS",
     "MINEKIN_PANEL_GATEWAY_ARGS",
     "MINEKIN_PANEL_AGENT",
+    "MINEKIN_PANEL_LIVE_TARGET",
+    "MINEKIN_RUNNER_LIVE_PORT",
+    "MINEKIN_DEMO_LIVE_VIEW",
+    "MINEKIN_DEMO_LIVE_PORT",
     "MINEKIN_DEMO_VOLUME",
     "MINEKIN_DEMO_KIN",
     "MINEKIN_DEMO_GATEWAY_PORT",

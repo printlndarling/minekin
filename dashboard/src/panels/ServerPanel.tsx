@@ -50,25 +50,25 @@ export function ServerPanel({ adapter }: { readonly adapter: KinReadAdapter }) {
   const editable = config !== null && config.loadError === null && !busy;
   const visibleProbe = !edited && !changed && probe.data !== undefined &&
     (!probe.data.ok || probe.data.value.revision === config?.revision) ? probe.data : undefined;
-  return <Panel title="服务器 · 连接设置" note="保存服务器地址后显式探测版本。探测不会启动客户端或加入世界。" testId="panel-server">
-    {config === null ? <p className={styles.state}>{read.failure === null ? "正在读取服务器设置…" : `读取失败：${read.failure.message}`}</p> : <>
+  return <Panel title="服务器设置" note="要进入的游戏服务器地址。保存后可以单独测一下版本，不会因此启动客户端或进入世界。" testId="panel-server">
+    {config === null ? <p className={styles.state}>{read.failure === null ? "正在读取服务器设置…" : `这次没有读到服务器设置：${read.failure.message}`}</p> : <>
       {config.loadError !== null ? <p className={styles.refusal}>{config.loadError}</p> : null}
-      <p className={styles.hint}>当前使用离线身份；客户端版本由实际探测和已登记支持决定。地址须为 IP 字面量，暂不接受 DNS 名称。</p>
+      <p className={styles.hint}>现在使用离线身份。地址要直接写 IP，暂不接受域名。客户端版本由实际探测和已支持的范围决定。</p>
       <form className={styles.form} onSubmit={(event) => { event.preventDefault(); if (valid && editable && !changed) save.mutate({ revision: seed, fields: { host, port: Number(port) } }); }}>
         <label className={styles.field}>服务器地址<input className={styles.input} data-testid="server-host" value={host} disabled={!editable}
           onChange={(event) => { setHost(event.target.value); setEdited(true); save.reset(); }} /></label>
         <label className={styles.field}>端口<input className={styles.input} inputMode="numeric" data-testid="server-port" value={port} disabled={!editable}
           aria-invalid={!valid} onChange={(event) => { setPort(event.target.value); setEdited(true); save.reset(); }} /></label>
-        {!valid ? <p className={styles.refusal}>填写地址和 1–65535 的整数端口。</p> : null}
-        {edited ? <p className={styles.notice} role="status">{changed ? "服务器配置已在别处变化，草稿已保留。请放弃修改并读取最新设置。" : "有未保存修改；保存后才能探测此地址。"}</p> : null}
+        {!valid ? <p className={styles.refusal}>请填写地址和 1–65535 之间的整数端口。</p> : null}
+        {edited ? <p className={styles.notice} role="status">{changed ? "保存的设置在别处改过了，你的修改还在。请放弃修改并重新读取。" : "还有没保存的修改；先保存，才能测这个地址。"}</p> : null}
         <button className={styles.submit} data-testid="server-save" disabled={!valid || !editable || changed}>{save.isPending ? "保存中…" : "保存服务器"}</button>
-        <button type="button" className={styles.submit} disabled={!edited || busy} onClick={() => { setEdited(false); save.reset(); }}>放弃服务器草稿</button>
+        <button type="button" className={styles.submit} disabled={!edited || busy} onClick={() => { setEdited(false); save.reset(); }}>放弃修改</button>
       </form>
-      {save.data !== undefined ? <p role="status" className={save.data.ok ? styles.result : styles.refusal} data-testid="server-save-result">{save.data.ok ? `服务器已保存 · 修订 ${save.data.value.revision}` : `保存失败：${save.data.failure.message}`}</p> : null}
+      {save.data !== undefined ? <p role="status" className={save.data.ok ? styles.result : styles.refusal} data-testid="server-save-result">{save.data.ok ? "服务器设置已保存。" : `没有保存：${save.data.failure.message}`}</p> : null}
       {remote ? <label className={styles.field}><input type="checkbox" checked={allowRemote} disabled={edited || changed || busy} onChange={(event) => setAllowRemote(event.target.checked)} />我允许探测已保存的远程地址 {host}:{port}</label> : null}
-      <button type="button" className={styles.submit} data-testid="server-probe" disabled={!editable || edited || changed || config.fields === null || (remote && !allowRemote)} onClick={() => probe.mutate()}>{probe.isPending ? "探测中…" : "探测服务器版本"}</button>
-      {visibleProbe !== undefined ? <p className={visibleProbe.ok && visibleProbe.value.supportStatus === "RESOLVED" ? styles.result : styles.refusal} role="status" data-testid="server-probe-result">{visibleProbe.ok ? `探测 ${visibleProbe.value.outcome} · 版本 ${visibleProbe.value.serverVersion ?? "未知"} · 协议 ${visibleProbe.value.protocol ?? "未知"} · 客户端 ${visibleProbe.value.supportStatus}（${visibleProbe.value.osArch}）${visibleProbe.value.supportReasons.length > 0 ? `：${visibleProbe.value.supportReasons.join("，")}` : ""}` : `探测失败：${visibleProbe.failure.message}`}</p> : null}
-      {save.isError || probe.isError ? <p role="alert" className={styles.refusal}>请求未完成，请检查 Gateway 连接。</p> : null}
+      <button type="button" className={styles.submit} data-testid="server-probe" disabled={!editable || edited || changed || config.fields === null || (remote && !allowRemote)} onClick={() => probe.mutate()}>{probe.isPending ? "测试中…" : "测一下服务器版本"}</button>
+      {visibleProbe !== undefined ? <p className={visibleProbe.ok && visibleProbe.value.supportStatus === "RESOLVED" ? styles.result : styles.refusal} role="status" data-testid="server-probe-result">{visibleProbe.ok ? `服务器有回应 · 版本 ${visibleProbe.value.serverVersion ?? "未知"} · 客户端支持 ${visibleProbe.value.supportStatus}（${visibleProbe.value.osArch}）${visibleProbe.value.supportReasons.length > 0 ? `：${visibleProbe.value.supportReasons.join("，")}` : ""}` : `没有测到：${visibleProbe.failure.message}`}</p> : null}
+      {save.isError || probe.isError ? <p role="alert" className={styles.refusal}>请求没有完成，请检查本地数据服务是否连上。</p> : null}
     </>}
   </Panel>;
 }

@@ -33,7 +33,7 @@ describe("任务面板：投影已保存的目标", () => {
     const plan = await screen.findByTestId("goal-plan");
     expect(plan).toHaveTextContent("minecraft:crafting_table");
     expect(screen.getByTestId("goal-step-minecraft:oak_planks")).toHaveTextContent("9");
-    expect(screen.getByTestId("goal-source-note")).toHaveTextContent("启动环境没有覆盖其中任何一项");
+    expect(screen.getByTestId("goal-source-note")).toHaveTextContent("设置页里保存的值没有被启动时的设置覆盖");
     expect(screen.queryByTestId("goal-boundary")).toBeNull();
 
     // 页面不含 CSRF，也不含编造的已完成数量。
@@ -97,7 +97,7 @@ describe("任务面板：投影已保存的目标", () => {
       expect(plan).toBeInTheDocument();
       expect(screen.getByTestId("goal-step-minecraft:oak_planks")).toBeInTheDocument();
       expect(screen.getByTestId("goal-step-minecraft:crafting_table")).toBeInTheDocument();
-      expect(plan).toHaveTextContent("非背包已有");
+      expect(plan).toHaveTextContent("不是背包里现在有的");
       expect(screen.queryByTestId("goal-boundary")).toBeNull();
       expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
       expect(document.body).not.toHaveTextContent("a-live-csrf-token");
@@ -118,7 +118,7 @@ describe("任务面板：失败与覆盖边界", () => {
   it("读数失败时面板保持挂载并具名报错，不铺一个假里程碑", async () => {
     openTask("read_failed");
     const failure = await screen.findByTestId("goal-read-failure");
-    expect(failure).toHaveTextContent("disconnected");
+    expect(failure).toHaveTextContent("这次没有读到目标");
     expect(screen.queryByTestId("goal-milestone")).toBeNull();
   });
 
@@ -217,8 +217,8 @@ describe("任务面板：失败与覆盖边界", () => {
       );
       const note = await screen.findByTestId("goal-source-note");
       expect(note).toHaveTextContent("产物");
-      expect(note).toHaveTextContent("启动环境");
-      expect(note).toHaveTextContent("配置页只改保存的设置");
+      expect(note).toHaveTextContent("来自启动时的设置");
+      expect(note).toHaveTextContent("以启动时的设置为准");
     } finally {
       globalThis.fetch = original;
     }
@@ -259,7 +259,7 @@ describe("任务面板：失败与覆盖边界", () => {
       );
       expect(await screen.findByTestId("goal-empty")).toHaveTextContent("还没有可用的目标产物");
       const note = await screen.findByTestId("goal-source-note");
-      expect(note).toHaveTextContent("启动环境写了数量");
+      expect(note).toHaveTextContent("启动时另外设置了数量");
       expect(note).toHaveTextContent("没有可用的目标产物");
       expect(note).not.toHaveTextContent("启动环境和保存设置都没有");
     } finally {

@@ -120,6 +120,36 @@ soak_interval="${MINEKIN_DOMAIN_SOAK_INTERVAL:-10}"
 # a mind that is still choosing has not finished, and stopping it mid-step SIGTERMs the
 # client (exit 143) before the cooperative key release can be confirmed on a live channel.
 autonomous_wait_seconds="${MINEKIN_DOMAIN_AUTONOMOUS_WAIT_SECONDS:-0}"
+# Whether this run serves its own game window as a live picture, and the port that
+# picture is served on. Default-off: a run that did not ask to be watched starts no
+# capture and pays no encoder. The port is the same number inside the container and
+# on the host because `run.sh` publishes it loopback-to-loopback.
+live_view="${MINEKIN_DOMAIN_LIVE_VIEW:-}"
+live_view_asked=0
+case "${live_view}" in
+    "" | 0 | false) : ;;
+    1 | true) live_view_asked=1 ;;
+    *)
+        printf 'domain: MINEKIN_DOMAIN_LIVE_VIEW must be 1/true or 0/false, got %q\n' \
+            "${live_view}" >&2
+        exit 2
+        ;;
+esac
+live_view_port="${MINEKIN_DOMAIN_LIVE_VIEW_PORT:-8790}"
+if [ "${live_view_asked}" -eq 1 ]; then
+    case "${live_view_port}" in
+        '' | *[!0-9]*)
+            printf 'domain: MINEKIN_DOMAIN_LIVE_VIEW_PORT must be a whole port number, got %q\n' \
+                "${live_view_port}" >&2
+            exit 2
+            ;;
+    esac
+    if [ "${live_view_port}" -lt 1 ] || [ "${live_view_port}" -gt 65535 ]; then
+        printf 'domain: MINEKIN_DOMAIN_LIVE_VIEW_PORT must be between 1 and 65535, got %s\n' \
+            "${live_view_port}" >&2
+        exit 2
+    fi
+fi
 #: Where a soak's measurement and its request are written, named here rather than
 #: inside the soak so the sealer can ask for them by the same names whether or not
 #: this run soaked. Only a soak run leaves files here.
@@ -2210,6 +2240,42 @@ if [ ! -e "/tmp/.X11-unix/X${display_no}" ]; then
 fi
 export DISPLAY="${session_display}"
 
+# The live picture is the same display the client draws into. The capture starts
+# beside the session and stops when the session does, so the dashboard never shows
+# the empty screen a finished run leaves behind. A capture that cannot start is
+# reported and does not stop the run: the picture is something to watch, not a
+# condition the session has to meet.
+live_view_pid=""
+start_live_view() {
+    if [ "${live_view_asked}" -ne 1 ]; then
+        return 0
+    fi
+    python /src/tools/live_view_stream.py \
+        --display "${DISPLAY}" \
+        --host 0.0.0.0 \
+        --port "${live_view_port}" \
+        --fps 8 >/tmp/domain-live-view.log 2>&1 &
+    live_view_pid=$!
+    for _ in $(seq 1 100); do
+        grep -q 'live view serving' /tmp/domain-live-view.log 2>/dev/null && break
+        kill -0 "${live_view_pid}" 2>/dev/null || break
+        sleep 0.1
+    done
+    if grep -q 'live view serving' /tmp/domain-live-view.log 2>/dev/null; then
+        printf 'domain: the live picture is served on 127.0.0.1:%s\n' "${live_view_port}" >&2
+    else
+        printf 'domain: the live picture did not start; the run continues without it (see /tmp/domain-live-view.log)\n' >&2
+        stop_live_view
+    fi
+}
+stop_live_view() {
+    if [ -n "${live_view_pid}" ]; then
+        kill -TERM "${live_view_pid}" 2>/dev/null || true
+        wait "${live_view_pid}" 2>/dev/null || true
+        live_view_pid=""
+    fi
+}
+
 # The model wiring's own half of this run. `domain/model_access.py` refuses plain http to any
 # host but loopback, so the only fake endpoint a live run can be pointed at is one inside this
 # container, answering on this container's 127.0.0.1. Unset means no listener is started and no
@@ -2258,6 +2324,7 @@ if [[ -n "${hungry_kin}" ]]; then
 fi
 # --- hungry-kin-preparation end ---
 session_error_file=/tmp/domain-session.err
+start_live_view
 sh -c '"$@"; session_rc=$?; exit "${session_rc}"' minekin-session-supervisor \
     "${client_env[@]}" python -m minekin_core "$@" "${lan_args[@]}" \
     >/tmp/domain-session.json 2>"${session_error_file}" &
@@ -3408,6 +3475,7 @@ wait "${session_pid}"
 status=$?
 set -e
 printf 'domain: session exited %s\n' "${status}" >&2
+stop_live_view
 
 # What the supervisor the runtime was found under exited with, now that this script
 # — which is the one that waited for it — can say. The helper cannot: it is not the

@@ -17,9 +17,9 @@ import { Panel } from "../components/Panel";
 import styles from "./config.module.css";
 
 const SECRET_BOUNDARY_NOTE =
-  "这里只保存变量名，绝不保存密钥本身。真正的 API key 留在进程环境里，不入库、不进响应、不进日志、不显示在这个页面上。";
+  "这里只保存变量名，不保存密钥本身。密钥留在启动时的环境里，不写进数据库、不回传到页面，也不写进日志。";
 const WHOLE_DOCUMENT_NOTE =
-  "保存会整份替换当前文档：留空的字段会被写成未设置。字段合法性先在本机核对一次，服务器仍是最终裁判——它拒绝时会说明原因，已存的文档不变。";
+  "保存会整份替换现有设置：留空的项会变成未设置。页面先检查一遍，最终仍由 Gateway 判断。被拒绝时会说明原因，原来的设置不变。";
 
 /**
  * The settings surface the whole-project goal authorizes as the second Dashboard write: the
@@ -102,19 +102,19 @@ export function ConfigPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapt
 
   return (
     <Panel
-      title="配置 · 模型与目标"
-      note="设置模型连接与角色目标，点击保存后生效。API 密钥通过进程环境提供，此处仅保存变量名。"
+      title="模型设置"
+      note="设置用哪个模型做决定，以及他要做的目标。改完点保存。密钥只写变量名，密钥本身不保存在这里。"
       testId="panel-config"
     >
       {controller.isLoading && config === null ? (
         <p className={styles.state} data-testid="config-loading">
-          正在读取配置…
+          正在读取设置…
         </p>
       ) : null}
 
       {controller.failure !== null && config === null ? (
         <p className={styles.readFailure} data-testid="config-read-failure">
-          配置读数失败（{controller.failure.kind}）：{controller.failure.message}
+          这次没有读到设置：{controller.failure.message}
         </p>
       ) : null}
 
@@ -122,14 +122,14 @@ export function ConfigPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapt
         <>
           {config.loadError !== null ? (
             <p className={styles.loadError} data-testid="config-load-error">
-              已存配置无法解析：{config.loadError}。表单仍可编辑，保存会写入一份干净的文档。
+              保存的设置读不出来：{config.loadError}。下面的表单仍可编辑，保存会写入一份新的设置。
             </p>
           ) : null}
 
           <p className={styles.freshness} data-testid="config-freshness">
             {configIsStale(config, nowMs)
-              ? "读数已陈旧：保存以最新一次成功读取为准。"
-              : `读数新鲜（观测于 ${config.observedAt}）。`}
+              ? "这是上次读到的设置，之后在别处可能已经改过。保存前请重新读取。"
+              : `读到于 ${config.observedAt}。`}
           </p>
 
           <p className={styles.notice} data-testid="config-secret-boundary">
@@ -137,8 +137,8 @@ export function ConfigPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapt
           </p>
           <p className={styles.stability}>{WHOLE_DOCUMENT_NOTE}</p>
           {edited ? <p className={styles.notice} role="status" data-testid="config-unsaved">
-            {externalChange ? "已存配置在别处发生变化。你的编辑已保留；请先放弃修改并读取最新配置，再重新编辑，避免覆盖。" :
-              "有未保存修改。关闭或刷新会提示；切换面板会丢失此草稿，请先保存或放弃修改。"}
+            {externalChange ? "保存的设置在别处改过了。你的修改还在；请先放弃修改并重新读取，再改一次，免得互相覆盖。" :
+              "有还没保存的修改。关闭或刷新会提醒；切换页面会丢掉这些修改，请先保存或放弃。"}
           </p> : null}
 
           <form className={styles.form} onSubmit={onSubmit}>
@@ -171,7 +171,7 @@ export function ConfigPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapt
               data-testid="config-submit"
               disabled={!valid || controller.pending || externalChange}
             >
-              {controller.pending ? "保存中…" : "保存配置"}
+              {controller.pending ? "保存中…" : "保存"}
             </button>
             <button type="button" className={styles.submit} disabled={!edited || controller.pending}
               onClick={() => {
@@ -180,42 +180,41 @@ export function ConfigPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapt
                 setSeededSignature(signature);
                 setEdited(false);
                 controller.clearOutcome();
-              }}>放弃修改，读取已存配置</button>
+              }}>放弃修改，重新读取</button>
           </form>
 
           <p className={styles.notice}>
-            连接测试使用已保存配置与 Gateway 进程环境（环境优先），最多等待 20 秒。
-            点击会尝试一次模型调用，可能产生费用；返回的决策不会执行游戏动作。
+            测试连接会真的调用一次模型，可能产生费用，最多等 20 秒。它返回的内容不会执行游戏动作。
           </p>
           <button type="button" className={styles.submit} data-testid="model-test-submit"
             disabled={edited || controller.pending || modelTest.isPending || config.loadError !== null}
             onClick={() => modelTest.mutate({ signature, draftRevision })}>
-            {modelTest.isPending ? "测试连接中…" : "测试已保存的模型连接"}
+            {modelTest.isPending ? "测试中…" : "测试连接"}
           </button>
           {modelTest.data !== undefined && modelTestCurrent ? (
             <p className={modelTest.data.ok && modelTest.data.value.status === "connected" ? styles.result : styles.refusal} role="status" data-testid="model-test-result">
               {modelTest.data.ok
-                ? `${modelTest.data.value.status === "connected" ? "模型连接与决策格式通过" : `模型不可用：${modelTest.data.value.reason}`} · ${modelTest.data.value.elapsedMs} ms · 调用记录 ${modelTest.data.value.modelCalls} · 估算成本 ${modelTest.data.value.estimatedCostMicro} micro（非账单）`
+                ? `${modelTest.data.value.status === "connected" ? "模型连接和回答格式都通过" : `模型不能用：${modelTest.data.value.reason}`} · 用时 ${modelTest.data.value.elapsedMs} 毫秒 · 调用 ${modelTest.data.value.modelCalls} 次 · 估算花费 ${modelTest.data.value.estimatedCostMicro}（不是供应商账单）`
                 : `连接测试失败：${modelTest.data.failure.message}`}
             </p>
           ) : null}
           {!modelTest.isPending && (modelTest.data !== undefined || modelTest.isError) && !modelTestCurrent ? (
-            <p className={styles.notice} role="status">连接测试期间配置或草稿已变化，旧结果不适用于当前设置；请按需重新测试。</p>
+            <p className={styles.notice} role="status">测试期间设置又改了，刚才的结果对不上现在的设置，需要的话请再测一次。</p>
           ) : null}
           {modelTest.isError && modelTestCurrent ? <p className={styles.refusal} role="alert">
-            连接测试未完成，请检查 Gateway 连接后重试。
+            测试没有完成，请检查本地数据服务是否连上，再试一次。
           </p> : null}
 
           {outcome?.ok && outcome.result !== null ? (
             <p className={styles.result} data-testid="config-result">
-              已保存：写入 {Object.keys(outcome.result.fields).length} 个字段
+              已保存：写入了 {Object.keys(outcome.result.fields).length} 项
               {Object.keys(outcome.result.fields).length === 0 ? "（全部清空）" : ""}。
             </p>
           ) : null}
 
           {outcome !== null && !outcome.ok && outcome.failure !== null ? (
             <p className={styles.refusal} data-testid="config-refusal">
-              保存被拒绝（{outcome.failure.kind}）：{outcome.failure.message}
+              保存被拒绝：{outcome.failure.message}
             </p>
           ) : null}
         </>

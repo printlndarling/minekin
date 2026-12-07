@@ -35,13 +35,13 @@ export function CapabilityPanel({ descriptor, config, schemaVersion, rows }: Cap
   const unconfigured = descriptor.kind === "gateway" && config.gatewayBaseUrl === null;
   return (
     <>
-      <Panel title="读路状态" note="状态来自每次轮询的落定结果；失败关闭，不缓存旧值冒充在场。" testId="panel-read-routes">
+      <Panel title="数据来源现在怎么样" note="每次读取的结果都会更新这里。读不到就显示读不到，不拿旧值顶着。" testId="panel-read-routes">
         <table className={styles.table} data-testid="read-route-table">
           <thead>
             <tr>
-              <th>读路</th>
-              <th>路由</th>
-              <th>状态</th>
+              <th>内容</th>
+              <th>地址</th>
+              <th>现在</th>
             </tr>
           </thead>
           <tbody>
@@ -59,20 +59,20 @@ export function CapabilityPanel({ descriptor, config, schemaVersion, rows }: Cap
           </tbody>
         </table>
         <p className={styles.meta} data-testid="read-meta">
-          适配器 <code>{descriptor.id}</code> · 来源 <code>{descriptor.kind}</code> · 读模型 <code>{schemaVersion || "未定"}</code> · 轮询每 {POLL_INTERVAL_MS / 1000} 秒 · 冻结路由{" "}
+          数据来源 <code>{descriptor.id}</code> · 方式 <code>{descriptor.kind}</code> · 数据格式 <code>{schemaVersion || "未定"}</code> · 每 {POLL_INTERVAL_MS / 1000} 秒读一次 · 地址{" "}
           <code>{READ_ENDPOINTS.snapshot}</code> / <code>{READ_ENDPOINTS.timeline}</code> / <code>{READ_ENDPOINTS.alerts}</code> · 身份面{" "}
           <code>{IDENTITY_ENDPOINTS.identity}</code>
         </p>
         {unconfigured ? (
           <p className={styles.hint} data-testid="gateway-howto">
-            当前没有 Gateway 地址，所以本页面不会发起任何网络读取。指向本地受控演示发布的只读面：
-            <code>MINEKIN_GATEWAY_TARGET=http://127.0.0.1:8787 pnpm --dir dashboard dev</code>，或直接把地址写进网址{" "}
+            现在没有填本地数据服务的地址，所以这个页面不会去读任何东西。启动面板时指定地址：
+            <code>MINEKIN_GATEWAY_TARGET=http://127.0.0.1:8787 pnpm --dir dashboard dev</code>，或在网址后面加上{" "}
             <code>?adapter=gateway&amp;gateway=http://127.0.0.1:8787</code>。
           </p>
         ) : null}
       </Panel>
 
-      <Panel title="能力清单" note="未接入＝没有权威数据源；暂不开放＝本产品阶段有意保留的边界。两者都不是故障，也不会渲染成可用功能。" testId="panel-capability">
+      <Panel title="这里有什么、没有什么" note="「未接入」表示还没有可靠的数据来源；「暂不开放」表示这一版故意不提供。两者都不是坏了，也不会画成能用的功能。" testId="panel-capability">
         <ul className={styles.list}>
           {CAPABILITY_ROWS.map((row) => (
             <li key={row.surface} className={styles.item} data-testid={`capability-${row.state}`}>

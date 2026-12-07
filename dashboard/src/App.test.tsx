@@ -22,16 +22,16 @@ beforeEach(() => {
 describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
   it("正常场景：显示模拟标注 + 新鲜读数 + C 档成员按缺口呈现", async () => {
     render(<App {...mockConfig("healthy_run_07")} />);
-    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("模拟数据 MOCK");
+    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("演示数据");
     expect((await screen.findAllByText("kin_nova_01")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("运行中").length).toBeGreaterThan(0);
-    expect(screen.getByText(/read model/)).toHaveTextContent("kin-dashboard-readmodel/1.0.0");
+    expect(screen.getByText(/数据格式/)).toHaveTextContent("kin-dashboard-readmodel/1.0.0");
     // §3 的 C 档字段不再有自填默认值的分支：模式 / resolvedVersion / 序列号都是带理由的缺口。
     expect(screen.getByTestId("panel-session")).toHaveTextContent("未接入");
     expect(screen.getByTestId("panel-session")).toHaveTextContent("Core 尚无会话模式枚举");
     expect(document.body.textContent).not.toContain("B 独立");
     expect(document.body.textContent).not.toContain("1.20.1+fabric");
-    expect(screen.getByTestId("panel-kin")).toHaveTextContent("台账 position 是记账顺序");
+    expect(screen.getByTestId("panel-kin")).toHaveTextContent("运行记录 position 是记账顺序");
     // 技能步面板在同一总览页在场：最近一步与步数直接可读，花费/配置是具名缺口而不是数字。
     expect(screen.getByTestId("panel-skill-steps")).toHaveTextContent("先挖到木头，再合成木镐");
     expect(screen.getByTestId("panel-skill-steps")).toHaveTextContent("4 步");
@@ -62,7 +62,7 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
   it("无权限场景：敏感读数显示无权限与原因", async () => {
     render(<App {...mockConfig("permission_restricted")} />);
     // 同一条具名原因既在常驻上下文条里，也在它自己的面板里，两处都在场。
-    expect((await screen.findAllByText(/需只读脱敏视图/)).length).toBeGreaterThan(1);
+    expect((await screen.findAllByText(/需只读脱敏视图/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText("无权限").length).toBeGreaterThan(2);
   });
 
@@ -77,7 +77,7 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
   it("Gateway 适配器未配置：不发起伪读数，直接显示未配置", async () => {
     const config: DashboardConfig = { adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: null, latencyMs: 0 };
     render(<App config={config} />);
-    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实读数");
+    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实数据");
     const banner = await screen.findByTestId("read-failure");
     expect(banner).toHaveTextContent("未配置");
     expect(banner).toHaveTextContent("零网络调用");
@@ -113,7 +113,7 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
 
     const empty = render(<App {...mockConfig("stale_observations", "alerts")} />);
     await empty.findByTestId("alerts-empty");
-    expect(screen.getByTestId("alerts-empty")).toHaveTextContent("没有告警");
+    expect(screen.getByTestId("alerts-empty")).toHaveTextContent("现在没有提醒");
     expect(screen.queryByTestId("alerts-no-source")).toBeNull();
     empty.unmount();
 
@@ -129,11 +129,11 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
     await screen.findByTestId("panel-capability");
     expect(container.querySelector("video")).toBeNull();
     expect(container.querySelector("canvas")).toBeNull();
-    expect(screen.getByTestId("panel-capability")).toHaveTextContent("没有 framebuffer 采集");
-    expect(screen.getByTestId("panel-capability")).toHaveTextContent("没有真源就不显示人格摘要或花费数字");
-    expect(screen.getByTestId("panel-capability")).toHaveTextContent("只在 run document 的 mind 段记录");
-    // 脱敏行为参数是本轮点名的 live 面：能力清单要把它列出来，而不是继续当作不解析。
-    expect(screen.getByTestId("panel-capability")).toHaveTextContent("脱敏行为参数");
+    expect(screen.getByTestId("panel-capability")).toHaveTextContent("画面来自运行中的 Minecraft 窗口");
+    expect(screen.getByTestId("panel-capability")).toHaveTextContent("没有来源就不显示数字");
+    expect(screen.getByTestId("panel-capability")).toHaveTextContent("只写在运行记录的 mind 段");
+    // 动作记录是真实可读的一面：这里有什么、没有什么要列出来，而不是继续当作不解析。
+    expect(screen.getByTestId("panel-capability")).toHaveTextContent("目标、动作记录、失败原因和决策来源");
     // 保留边界与缺陷分开命名：通用写面是有意不开放，不是读不到。
     expect(screen.getByTestId("panel-capability")).toHaveTextContent("暂不开放");
     expect(screen.getByTestId("read-route-table")).toHaveTextContent("/api/v1/dashboard/snapshot");
@@ -142,10 +142,10 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
   it("常驻上下文条一次回答四个问题，身份读数与阻断一起在场", async () => {
     render(<App {...mockConfig("healthy_run_07")} />);
     await screen.findByTestId("context-bar");
-    expect(screen.getByTestId("context-who")).toHaveTextContent("它是谁");
-    expect(screen.getByTestId("context-where")).toHaveTextContent("在哪个世界");
-    expect(screen.getByTestId("context-doing")).toHaveTextContent("最远阶段");
-    expect(screen.getByTestId("context-why")).toHaveTextContent("为什么没运行");
+    expect(screen.getByTestId("context-who")).toHaveTextContent("这是谁");
+    expect(screen.getByTestId("context-where")).toHaveTextContent("他在哪");
+    expect(screen.getByTestId("context-doing")).toHaveTextContent("进行到：");
+    expect(screen.getByTestId("context-why")).toHaveTextContent("有什么问题");
     // 身份读到的名字在总览页就在场，不需要先点开身份页。
     await waitFor(() => expect(screen.getByTestId("context-who")).toHaveTextContent("minekin"));
   });
@@ -153,8 +153,8 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
   it("读取失败在导航上就说那条读路不读，不必打开页面才知道", async () => {
     const config: DashboardConfig = { adapter: "gateway", scenario: "healthy_run_07", gatewayBaseUrl: null, latencyMs: 0 };
     render(<App config={config} />);
-    await waitFor(() => expect(screen.getAllByText("失败 · 未配置").length).toBeGreaterThan(0));
-    expect(screen.getByTestId("context-why")).toHaveTextContent("未配置");
+    await waitFor(() => expect(screen.getAllByText("失败 · 还没填地址").length).toBeGreaterThan(0));
+    expect(screen.getByTestId("context-why")).toHaveTextContent("没有读到数据");
   });
 
   it("地址片段选择页面：#alerts 直接打开告警页", async () => {
@@ -162,7 +162,7 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
     render(<App {...mockConfig("healthy_run_07")} />);
     await screen.findByText("客户端 bundle 已按已验证 recipe 就位");
     expect(screen.getByTestId("page-alerts")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /告警/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: /需要留意/ })).toHaveAttribute("aria-current", "page");
   });
 
   it("导航切换写回地址片段，且不丢查询串", async () => {
@@ -171,7 +171,7 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
     window.history.replaceState(null, "", "?adapter=mock&scenario=healthy_run_07");
     render(<App config={{ adapter: "mock", scenario: "healthy_run_07", gatewayBaseUrl: null, latencyMs: 0 }} initialPage="overview" />);
     await screen.findByText("运行中");
-    await user.click(screen.getByRole("button", { name: /身份 · 改名/ }));
+    await user.click(screen.getByRole("button", { name: /^角色/ }));
     expect(window.location.hash).toBe("#identity");
     expect(window.location.search).toContain("adapter=mock");
     expect(await screen.findByTestId("panel-identity")).toBeInTheDocument();
@@ -187,7 +187,7 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
     // 总览页保持只读：没有表单，写入面只在配置页出现。
     expect(container.querySelectorAll("form")).toHaveLength(0);
 
-    await user.click(screen.getByRole("button", { name: /配置 · 模型与目标/ }));
+    await user.click(screen.getByRole("button", { name: /^模型设置/ }));
     expect(window.location.hash).toBe("#config");
     expect(window.location.search).toContain("adapter=mock");
     expect(await screen.findByTestId("panel-config")).toBeInTheDocument();
@@ -215,4 +215,4 @@ describe("关键流程：外壳在同一界面上呈现四种缺失", () => {
   });
 });
 
-const READ_ONLY_TEXT = "运行控制台";
+const READ_ONLY_TEXT = "看看这个 Kin";

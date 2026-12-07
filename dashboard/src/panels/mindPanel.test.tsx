@@ -79,18 +79,18 @@ describe("心智面板：只把已记录的读数放在同一页", () => {
     expect(await within(goal).findByTestId("mind-goal-direction")).toHaveTextContent("先挖木头，再合成木镐");
     expect(goal).toHaveTextContent("minecraft:wooden_pickaxe");
     expect(goal).toHaveTextContent("minecraft:oak_log");
-    expect(await within(goal).findByTestId("mind-goal-plan")).toHaveTextContent("完整步骤在任务页");
+    expect(await within(goal).findByTestId("mind-goal-plan")).toHaveTextContent("完整步骤在「目标」页");
     expect(await within(goal).findByTestId("mind-goal-source-note")).toHaveTextContent(
-      "启动环境没有覆盖其中任何一项",
+      "设置页里保存的值没有被启动时的设置覆盖",
     );
     expect(goal).not.toHaveTextContent("已存目标");
 
     const memory = await screen.findByTestId("panel-mind-memory");
-    expect(await within(memory).findByTestId("mind-memory-commitments")).toHaveTextContent("带出 1 条");
-    expect(within(memory).getByTestId("mind-memory-beliefs")).toHaveTextContent(/带出 \d+ 条/);
+    expect(await within(memory).findByTestId("mind-memory-commitments")).toHaveTextContent("这次读到 1 条");
+    expect(within(memory).getByTestId("mind-memory-beliefs")).toHaveTextContent(/这次读到 \d+ 条/);
     // The full row text belongs to the memory page; the mind page only reports the packet.
     expect(memory).not.toHaveTextContent("把一叠橡木板带给 Alex");
-    expect(memory).toHaveTextContent("不是当前事实");
+    expect(memory).toHaveTextContent("不代表现在");
 
     expect(screen.getByTestId("panel-vitals")).toBeInTheDocument();
     expect(screen.getByTestId("panel-skill-steps")).toBeInTheDocument();
@@ -134,9 +134,9 @@ describe("心智面板：只把已记录的读数放在同一页", () => {
       expect(await within(goal).findByTestId("mind-goal-product")).toHaveTextContent(
         "minecraft:wooden_pickaxe",
       );
-      expect(within(goal).getByTestId("mind-goal-source-note")).toHaveTextContent("启动环境");
+      expect(within(goal).getByTestId("mind-goal-source-note")).toHaveTextContent("来自启动时的设置");
       expect(within(goal).getByTestId("mind-goal-source-note")).toHaveTextContent(
-        "配置页只改保存的设置",
+        "以启动时的设置为准",
       );
     } finally {
       restore();

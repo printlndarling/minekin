@@ -60,17 +60,17 @@ const WORLD_CONTEXT_GAP = "world_context_id 的可见性属主控/产品决定�
 const EPOCH_GAP = "同 worldContext：世界坐标类信息的可见性未裁决。";
 const RESOLVED_VERSION_GAP = "Core 无 resolvedVersion 具名载体。";
 const LAST_SEQUENCE_GAP =
-  "ControlHeartbeat 只有 generation 与 monotonic_ns；台账 position 是记账顺序，不是桥的计数器。";
+  "ControlHeartbeat 只有 generation 与 monotonic_ns；运行记录 position 是记账顺序，不是桥的计数器。";
 const BRIDGE_VERSION_GAP = "清单只钉 bridge_digest（一枚摘要），没有桥版本串载体。";
 const CLIENT_BUNDLE_GAP = "清单记 minecraft/loader/java 版本，没有 bundle 名或 bundle 版本字段。";
 const SEALED_AT_GAP = "manifest.json 没有具名密封时间字段；sealed_at_utc 只在封证工具的报告里。";
 const LIVE_VIEW_GAP = "没有 framebuffer 采集与媒体中继进程，画面这一面不存在。";
 const NO_ALERT_SOURCE_GAP =
-  "Core 无告警源：只有台账事件与 run document 的拒止计数，哪些算告警属产品决定。";
+  "Core 无告警源：只有运行记录事件与 run document 的拒止计数，哪些算告警属产品决定。";
 // Skill-step sentences are `gateway/readmodel.py`'s own constants, verbatim: the group
 // gap and every member gap a mock shows must render exactly as the real projection's.
 const NO_SKILL_STEPS_GAP =
-  "台账里没有技能步行（SkillStepRecorded）：最近这个 run 没有跑过世界技能——" +
+  "运行记录里没有技能步行（SkillStepRecorded）：最近这个 run 没有跑过世界技能——" +
   "只连接、只演示输入的运行不会有这类行，这里不把它折成「0 步」。";
 const SKILL_CONFIRMED_REASON_GAP = "这一步的结果是 CONFIRMED：没有失败原因可报，Core 按约定把 reason 写成空串。";
 const SKILL_CONFIRMED_ATTRIBUTION_GAP =
@@ -82,7 +82,7 @@ const SKILL_MODEL_COST_GAP =
   "run document，本投影不解析它。";
 const SKILL_MODEL_CONFIG_GAP =
   "模型配置状态（model_enabled 与所配置的 provider）与花费同处：只在 run document 的 " +
-  "mind 段里记录，台账行不携带，本投影只读台账与已封 bundle 的清单。";
+  "mind 段里记录，运行记录行不携带，本投影只读运行记录与已封 bundle 的清单。";
 
 function iso(ms: number): string {
   return new Date(ms).toISOString();
@@ -373,13 +373,13 @@ export function buildMockBundle(scenario: MockScenarioId, nowMs: number): MockWi
           schemaVersion: "kin-dashboard-readmodel/1.0.0",
           kinId: envelopeKnown(scenario, "kinId", "kin_nova_01", observed, MINUTE),
           runtimeState: envelopeKnown(scenario, "runtimeState", "idle", observed, 15 * SECOND),
-          bridgeLink: envelopeGap(scenario, "bridgeLink", "unknown", "台账里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
-          serverLink: envelopeGap(scenario, "serverLink", "unknown", "台账里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
+          bridgeLink: envelopeGap(scenario, "bridgeLink", "unknown", "运行记录里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
+          serverLink: envelopeGap(scenario, "serverLink", "unknown", "运行记录里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
           session: envelopeGap(scenario, "session", "unknown", "这个 Kin 没有记录的客户端进程：还没有启动过会话，或上一次已经收摊。", null, null),
-          world: envelopeGap(scenario, "world", "unknown", "台账里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
+          world: envelopeGap(scenario, "world", "unknown", "运行记录里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
           skillSteps: envelopeGap(scenario, "skillSteps", "unknown", NO_SKILL_STEPS_GAP),
           versions: envelopeGap(scenario, "versions", "unavailable", "本 run 还没有已封的证据 bundle：封证只在 case 判定之后写入。 版本五件套没有统一读接口，只有已封 bundle 的清单能答其中三个。", null, null),
-          bridgeHeartbeat: envelopeGap(scenario, "bridgeHeartbeat", "unknown", "台账里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
+          bridgeHeartbeat: envelopeGap(scenario, "bridgeHeartbeat", "unknown", "运行记录里没有任何事件行：这个 Kin 还没有启动过会话。", null, null),
           selfState: envelopeGap(scenario, "selfState", "unavailable", "Core 不落相干性快照行：health/food 只在会话内存里，只读投影取不到。", null, null),
           evidence: envelopeGap(scenario, "evidence", "unknown", "本 run 还没有已封的证据 bundle：封证只在 case 判定之后写入。", null, null),
           liveView: envelopeGap(scenario, "liveView", "not_wired", LIVE_VIEW_GAP),

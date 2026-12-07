@@ -55,43 +55,43 @@ const field = (
 export const CONFIG_FIELDS: readonly ConfigFieldMeta[] = [
   field(
     "model_provider",
-    "模型后端",
-    "决定这一版是否调用真实模型。off 表示不调用模型；openai_compatible 表示走 OpenAI 兼容端点。",
+    "模型来源",
+    "决定这次要不要调用模型。off 表示不调用；openai_compatible 表示使用兼容 OpenAI 的服务。",
     "off",
     { provider: true },
   ),
-  field("model_base_url", "端点地址", "OpenAI 兼容服务的基址，例如 https://…/v1。不含密钥。", "https://…/v1"),
-  field("model_name", "模型名称", "端点上的模型 id，例如 deepseek-chat。", "deepseek-chat"),
+  field("model_base_url", "服务地址", "兼容 OpenAI 的服务地址，例如 https://…/v1。不要填密钥。", "https://…/v1"),
+  field("model_name", "模型名", "服务里的模型名字，例如 deepseek-chat。", "deepseek-chat"),
   field(
     "model_api_key_env",
     "密钥所在的环境变量名",
-    "只保存变量名，绝不保存密钥本身。真正的 key 留在进程环境里，不入库、不进响应、不进日志。",
+    "只保存变量名，不保存密钥本身。密钥留在启动时的环境里，不写进数据库、不回传到页面，也不写进日志。",
     "MINEKIN_MODEL_API_KEY",
     { envName: true },
   ),
-  field("model_timeout_ms", "单次调用超时（毫秒）", "一次模型调用的最长等待，超时即有界失败，不无限重试。", "30000", { int: true }),
-  field("model_run_cost_cap", "整轮费用上限（微单位）", "一个 run 的调用花费上限，达到即拒止继续调用。", "5000000", { int: true }),
-  field("model_request_rate", "请求费率（微单位 / 百万 token）", "用户提供的估算费率，留空沿用 2500；0 是显式零费率，不证明免费。与预算使用同一单位，不是供应商账单。", "2500", { int: true }),
-  field("model_response_rate", "响应费率（微单位 / 百万 token）", "用户提供的估算费率，留空沿用 10000；usage 缺失时估算仍不完整。仅影响后续运行，不修改旧账本。", "10000", { int: true }),
+  field("model_timeout_ms", "一次调用最多等多久（毫秒）", "超时就按失败处理，不会无限重试。", "30000", { int: true }),
+  field("model_run_cost_cap", "一次运行最多花多少（估算单位）", "达到上限就不再调用。", "5000000", { int: true }),
+  field("model_request_rate", "输入价格（每百万 token）", "自己填的估算价格，留空用 2500；0 表示按零计算，不代表真的免费。和预算用同一单位，不是供应商账单。", "2500", { int: true }),
+  field("model_response_rate", "输出价格（每百万 token）", "自己填的估算价格，留空用 10000；对方没报用量时，估算仍不完整。只影响以后的运行，不改以前的记录。", "10000", { int: true }),
   field(
     "decision_policy",
     "决策模式",
-    "model：普通行为由模型依据当前观察选择；rules：由本地规则策略代行，不是 LLM 自主。这里保存的是下一次受管启动的输入；启动时进程环境（含 env 文件）中的同名变量优先，运行中途不切换。",
+    "model：普通行为由模型按当前看到的情况决定；rules：由本地规则代替模型决定。这里保存的值会在下次启动时使用；启动时另外设置的值优先，运行中不切换。",
     "model",
     { policy: true },
   ),
-  field("goal_product_id", "目标产物", "玩家可见的游戏物品 id（namespace:path，小写）。", "minecraft:wooden_pickaxe", { item: true }),
-  field("goal_quantity", "目标数量", "一次请求的成品数量，受单组上限约束。", "1", { int: true }),
-  field("goal_source_item_id", "起点材料", "已知的起始物品 id（namespace:path，小写），可留空。", "minecraft:oak_log", { item: true }),
-  field("goal_direction", "目标补充说明", "给模型的一句话目标描述，可留空。", "先挖木头，再合成木镐"),
+  field("goal_product_id", "要做的东西", "游戏里的物品名（小写，形如 minecraft:wooden_pickaxe）。", "minecraft:wooden_pickaxe", { item: true }),
+  field("goal_quantity", "做几个", "一次要做出的数量，不能超过一组。", "1", { int: true }),
+  field("goal_source_item_id", "从什么材料开始", "已知的起始材料名（小写，形如 minecraft:oak_log），可以留空。", "minecraft:oak_log", { item: true }),
+  field("goal_direction", "一句话说明", "给模型看的一句话目标，可以留空。", "先挖木头，再合成木镐"),
 ];
 
 export const DECISION_GROUP_NOTE =
-  "model：普通行为由模型依据当前观察选择；rules：由本地规则策略代行，不是 LLM 自主。这里保存的只是保存值，" +
-  "是下一次受管启动的输入：未设置即 model；真正生效的模式由启动时决定——进程环境（含 env 文件）中的同名变量优先于保存值，" +
-  "运行中途不切换。off 或缺密钥不会隐含 rules；缺模型、超时或回答被拒时按具名原因停止，当前构建不会自动切换策略。" +
-  "紧迫安全保护（例如挨打时撤离一步）始终由本地代码负责，来源记为本地执行，不代表模型或规则决策。" +
-  "每次受管启动实际运行的模式以会话面板的作业读数（启动时捕获）为准。";
+  "model：普通行为由模型按当前看到的情况决定；rules：由本地规则代替模型决定。这里保存的值会在下次启动时使用，" +
+  "没设置就按 model。启动时另外设置的值优先于这里保存的值，运行中不切换。" +
+  "off 或缺少密钥不会自动变成 rules；模型不在、超时或回答被拒绝时，会按写下的原因停下来，当前版本不会自动换模式。" +
+  "紧迫的安全反应（例如挨打时退开一步）始终由本地代码负责，记为本地执行，不是模型或规则的决定。" +
+  "每次启动实际用了哪种模式，以「会话」页启动时记下的读数为准。";
 
 export const CONFIG_GROUPS: readonly {
   id: ConfigGroupId;

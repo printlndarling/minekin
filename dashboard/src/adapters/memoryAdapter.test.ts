@@ -230,7 +230,7 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(conclusion.evidenceRef).toBe("event-line-1");
   });
 
-  it("台账为空读作 not_retrieved，与「读不到」和「找到了」是三个状态", () => {
+  it("运行记录为空读作 not_retrieved，与「读不到」和「找到了」是三个状态", () => {
     const decoded = decodeMemoryPayload(
       doc({
         commitments: commitments({ status: "not_retrieved", records: [] }),
@@ -437,6 +437,28 @@ describe("decodeMemoryPayload：整份解码", () => {
     expect(record.serverProfileId).toBe("dashboard-server-0123456789abcdef");
     expect(record.runId).toBe("run-a");
     expect(decoded.memory.activeRunExcluded).toBe(true);
+  });
+
+  it("上次会话有记录但当前档案未命名：比较结果保持 unknown，不判为坏数据", () => {
+    const unnamed = lastSession({
+      current_world_applicability: "unknown",
+      world_identity: "unknown",
+      world_identity_reason: "current_profile_unnamed",
+    });
+    const decoded = decodeMemoryPayload(doc({ lastSession: unnamed }));
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    const packet = decoded.memory.lastSession;
+    if (!("value" in packet)) throw new Error("上次会话包应可读");
+    expect(packet.value.currentWorldApplicability).toBe("unknown");
+    expect(packet.value.worldIdentityReason).toBe("current_profile_unnamed");
+    expect(packet.value.record?.lastRecordedPhase).toBe("STOPPED");
+
+    // 档案未命名之外，有记录的包仍必须写明比较结果。
+    const unexplained = decodeMemoryPayload(doc({
+      lastSession: lastSession({ current_world_applicability: "unknown" }),
+    }));
+    expect(unexplained.ok).toBe(false);
   });
 
   it("旧版 Gateway 没有上次会话成员时给具名缺口，不把缺席读成没有会话", () => {

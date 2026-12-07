@@ -30,16 +30,16 @@ export function goalSourceNote(goal: GoalInfo): string {
     // environment wrote some fields and they still did not make a goal.
     return fields.length === 0
       ? ""
-      : `启动环境写了${fields.join("、")}，但没有可用的目标产物，所以下次运行没有目标。`;
+      : `启动时另外设置了${fields.join("、")}，但没有可用的目标产物，所以下次启动没有目标。`;
   }
   if (fields.length === 0) {
-    return "这是下次运行使用的目标，启动环境没有覆盖其中任何一项；配置页修改的是保存的设置。";
+    return "下次启动会用这个目标；设置页里保存的值没有被启动时的设置覆盖。";
   }
   const all = fields.length === Object.keys(FIELD_LABELS).length;
   if (all) {
-    return "下次运行使用的目标全部来自启动环境；配置页只改保存的设置，不会覆盖这些值。";
+    return "下次启动会用启动时设置的这些值；设置页里保存的值不会覆盖它们。";
   }
-  return `下次运行使用的目标里，${fields.join("、")}来自启动环境；同一项以启动环境为准，配置页只改保存的设置。`;
+  return `下次启动的目标里，${fields.join("、")}来自启动时的设置，其余来自设置页；同一项以启动时的设置为准。`;
 }
 
 export type GoalErrorKind = "load" | "environment" | "goal";
@@ -57,19 +57,19 @@ export function goalErrorNotes(
   if (goal.loadError !== null) {
     notes.push({
       kind: "load",
-      text: `保存的目标设置读不出来：${goal.loadError}。下次运行无法确定目标，配置页保存一份干净的设置后重读。`,
+      text: `保存的目标设置读不出来：${goal.loadError}。下次启动会不知道要做什么，请先到设置页重新保存一份。`,
     });
   }
   if (goal.environmentError !== null) {
     notes.push({
       kind: "environment",
-      text: `启动环境文件读不出来：${goal.environmentError}。下次运行无法确定目标，修正或移除该文件后重读。`,
+      text: `启动时用的设置文件读不出来：${goal.environmentError}。下次启动会不知道要做什么，请修正或移走这个文件再试。`,
     });
   }
   if (goal.goalError !== null) {
     notes.push({
       kind: "goal",
-      text: `启动环境与保存设置合并后的目标无法使用：${goal.goalError}。下次运行无法确定目标，修正后重读。`,
+      text: `启动时的设置和保存的目标合在一起仍然不能用：${goal.goalError}。下次启动会不知道要做什么，请改好再试。`,
     });
   }
   return notes;
@@ -104,12 +104,12 @@ export function GoalErrorNotes({
  */
 export function boundaryCopy(precondition: string): string {
   if (precondition === "CRAFT_GRID_TOO_SMALL") {
-    return "该配方需要更大的合成网格，当前配方知识没有提供可达到该网格的前提。";
+    return "这个配方要摆的合成格比现在能打开的大，所以暂时做不了。";
   }
   if (precondition === "CRAFT_RECIPE_UNAVAILABLE") {
-    return "该产物不在当前精选目录内，因此没有可投影的合成计划。这是目录覆盖的已知边界，不是通用合成能力；小目录只是暂时回退，不能冒充全量知识来源。";
+    return "现有的配方名单里没有这个产物，所以列不出做法。名单只收了一部分配方，不是全部。";
   }
-  return "该目标因一处前提限制无法投影出合成计划。这是已知边界，不是通用合成能力。";
+  return "有一个前提现在不满足，所以列不出做法。这不是全部配方都做不了。";
 }
 
 /**
@@ -126,8 +126,8 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
 
   return (
     <Panel
-      title="任务 · 目标与合成计划"
-      note="查看下次运行会使用的目标与合成材料预算。配置页修改保存的目标；启动环境里的设置优先。"
+      title="他打算做什么"
+      note="下次启动会照着这个目标做。这里只列计划和需要的材料，不代表已经开始做。"
       testId="panel-goal"
     >
       {isLoading && goal === null ? (
@@ -138,7 +138,7 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
 
       {failure !== null && goal === null ? (
         <p className={styles.readFailure} data-testid="goal-read-failure">
-          目标读数失败（{failure.kind}）：{failure.message}
+          这次没有读到目标：{failure.message}
         </p>
       ) : null}
 
@@ -148,14 +148,14 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
 
           <p className={styles.freshness} data-testid="goal-freshness">
             {readingIsStale(goal.observedAt, goal.staleAfterMs, nowMs)
-              ? "读数已陈旧：以最新一次成功读取为准。"
-              : `读数新鲜（观测于 ${goal.observedAt}）。`}
+              ? "这是上次读到的内容，之后没有更新。"
+              : `读到于 ${goal.observedAt}。`}
           </p>
 
           {goal.configured === false ? (
             goal.loadError === null && goal.environmentError === null && goal.goalError === null ? (
               <p className={styles.empty} data-testid="goal-empty">
-                还没有可用的目标产物。配置页保存的目标会在下次运行使用；启动环境里设置的目标项优先。
+                还没有可用的目标产物。设置页保存的目标会在下次启动时使用；启动时另外设置的值优先。
               </p>
             ) : null
           ) : (
@@ -186,7 +186,7 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
 
               {goal.plan !== null ? (
                 <div className={styles.plan} data-testid="goal-plan">
-                  <p className={styles.planTitle}>目录推得的合成计划（按合成顺序，先配料后成品）</p>
+                  <p className={styles.planTitle}>要依次做这些（先备料，再做成品）</p>
                   <ol className={styles.steps}>
                     {goal.plan.map((step) => (
                       <li key={step.productId} className={styles.step} data-testid={`goal-step-${step.productId}`}>
@@ -206,7 +206,7 @@ export function GoalPanel({ adapter, nowMs }: { readonly adapter: KinReadAdapter
                     ))}
                   </ol>
                   <p className={styles.planCaveat}>
-                    「需 N 个（总量）」是该目标推得的总量、非背包已有；「每批 ×M」是单次合成的消耗。二者都不是执行确认；实际进展请查看会话动作记录。
+                    「需 N 个」是照这个目标算出的总数，不是背包里现在有的；「每批 ×M」是做一次要用的材料。这里都不代表已经做过，实际做过什么看「经历」页。
                   </p>
                 </div>
               ) : null}

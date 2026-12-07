@@ -77,45 +77,45 @@ const LEASE_SPLIT: readonly LedgerRowSpec[] = [
   { title: "InputReleased", kind: "input", outcome: "released", detail: "reason=EXPLICIT, had_lease=False" },
 ];
 
-describe("Gateway 真实传输：会话阶段只从台账行读出", () => {
-  it("干净入服并停止：七个阶段全部已观测，终态带 Core 的 reason", async () => {
+describe("Gateway 真实传输：会话阶段只从运行记录行读出", () => {
+  it("干净入服并停止：七个阶段全部看到了，终态带 Core 的 reason", async () => {
     const requested = serveTimeline(gatewayLedgerWires(CLEAN_RUN));
     render(<App config={CONFIG} />);
 
-    expect(await screen.findByTestId("data-source-banner")).toHaveTextContent("真实读数");
-    expect((await screen.findAllByText("kin-01")).length).toBeGreaterThan(0);
+    expect(await screen.findByTestId("data-source-banner")).toHaveTextContent("真实数据");
+    expect((await screen.findAllByText(/kin-01/)).length).toBeGreaterThan(0);
     expect(screen.getByTestId("schema-version")).toHaveTextContent("kin-dashboard-readmodel/1.0.0");
 
-    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("租约授予 1 次"));
+    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("拿到操作权 1 次"));
     const panel = screen.getByTestId("panel-session-progress");
     expect(panel).not.toHaveTextContent("窗口内没有");
-    expect(within(panel).getAllByText("已观测")).toHaveLength(7);
-    expect(within(panel).queryAllByText("未观测")).toHaveLength(0);
-    expect(panel).toHaveTextContent("服务端观察到入服");
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：客户端进程已离场");
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("释放 1 次");
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("拒止 3 次");
+    expect(within(panel).getAllByText("看到了")).toHaveLength(7);
+    expect(within(panel).queryAllByText("没读到")).toHaveLength(0);
+    expect(panel).toHaveTextContent("服务器看到他进入");
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：游戏客户端退出");
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("交还 1 次");
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("操作被拒绝 3 次");
 
-    expect(screen.getByTestId("progress-terminal")).toHaveTextContent("会话已停止 · 客户端已离场（正常离场）");
+    expect(screen.getByTestId("progress-terminal")).toHaveTextContent("会话已停止 · 游戏客户端退出（正常结束）");
     expect(screen.getByTestId("progress-terminal")).toHaveTextContent("reason=operator_stop");
     expect(screen.queryByTestId("progress-running")).toBeNull();
 
     // 三条拒止行只有两个 reason：去重后逐条列出，不合并计数。
     const refusals = screen.getByTestId("progress-refusals").querySelectorAll("li");
     expect(refusals).toHaveLength(2);
-    expect(refusals[0]).toHaveTextContent("输入被拒：reason=lease_not_granted");
-    expect(refusals[1]).toHaveTextContent("输入被拒：reason=world_not_playable");
+    expect(refusals[0]).toHaveTextContent("操作被拒绝：reason=lease_not_granted");
+    expect(refusals[1]).toHaveTextContent("操作被拒绝：reason=world_not_playable");
 
     expect(requested).toContain(`${BASE_URL}${READ_ENDPOINTS.snapshot}`);
     expect(requested.some((url) => url.includes(`${READ_ENDPOINTS.timeline}?limit=50`))).toBe(true);
   });
 
-  it("释放的分拆逐行来自台账：交还租约与空手归还各报各的次数", async () => {
+  it("释放的分拆逐行来自运行记录：交还租约与空手归还各报各的次数", async () => {
     serveTimeline(gatewayLedgerWires(LEASE_SPLIT));
     render(<App config={CONFIG} />);
 
-    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("释放 2 次"));
-    expect(screen.getByTestId("release-breakdown")).toHaveTextContent("其中 1 次交还了租约、1 次手上已无租约");
+    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("交还 2 次"));
+    expect(screen.getByTestId("release-breakdown")).toHaveTextContent("其中 1 次确实交还了、1 次手上已经没有操作权");
     expect(screen.queryByTestId("release-unrecorded")).toBeNull();
   });
 
@@ -123,30 +123,30 @@ describe("Gateway 真实传输：会话阶段只从台账行读出", () => {
     serveTimeline(gatewayLedgerWires(CLEAN_RUN));
     render(<App config={CONFIG} />);
 
-    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("释放 1 次"));
+    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("交还 1 次"));
     expect(screen.queryByTestId("release-breakdown")).toBeNull();
-    expect(screen.getByTestId("release-unrecorded")).toHaveTextContent("1 次的行没写有没有租约");
+    expect(screen.getByTestId("release-unrecorded")).toHaveTextContent("1 次没写当时有没有操作权");
   });
 
-  it("仍在会话中：释放与离场按未观测呈现，终态行说还没有离场", async () => {
+  it("仍在会话中：释放与离场按没读到呈现，终态行说还没有离场", async () => {
     serveTimeline(gatewayLedgerWires(STILL_PLAYING));
     render(<App config={CONFIG} />);
 
-    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("拒止 2 次"));
-    expect(screen.getByTestId("progress-running")).toHaveTextContent("本会话尚未离场");
+    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("操作被拒绝 2 次"));
+    expect(screen.getByTestId("progress-running")).toHaveTextContent("这次会话还没离场");
     expect(screen.queryByTestId("progress-terminal")).toBeNull();
     const panel = screen.getByTestId("panel-session-progress");
-    expect(within(panel).getAllByText("未观测")).toHaveLength(2);
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：输入租约已授予");
+    expect(within(panel).getAllByText("没读到")).toHaveLength(2);
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：拿到操作权");
   });
 
   it("版本准备进度仍是具名缺口，不画成进度条", async () => {
     serveTimeline(gatewayLedgerWires(CLEAN_RUN));
     render(<App config={CONFIG} />);
 
-    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("租约授予 1 次"));
+    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("拿到操作权 1 次"));
     expect(screen.getByTestId("panel-session-progress")).toHaveTextContent(
-      "客户端 bundle 的准备进度（下载文件数、字节、耗时）没有台账行",
+      "客户端文件包准备了哪些文件、花了多少时间",
     );
   });
 
@@ -154,19 +154,19 @@ describe("Gateway 真实传输：会话阶段只从台账行读出", () => {
     serveTimeline(gatewayLedgerWires(UNPINNED_WINDOW));
     render(<App config={CONFIG} />);
 
-    expect(await screen.findByTestId("progress-unpinned")).toHaveTextContent("无法锚定到单次会话");
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("租约授予 1 次");
+    expect(await screen.findByTestId("progress-unpinned")).toHaveTextContent("可能混着不止一次会话");
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("拿到操作权 1 次");
   });
 
-  it("用真实捕获的两行读数：启动与离场已观测，入服未观测", async () => {
+  it("用真实捕获的两行读数：启动与离场看到了，入服没读到", async () => {
     serveTimeline(REAL_TIMELINE_WIRE);
     render(<App config={CONFIG} />);
 
     const panel = screen.getByTestId("panel-session-progress");
     expect(await screen.findByTestId("progress-counts")).toBeInTheDocument();
-    expect(within(panel).getAllByText("已观测")).toHaveLength(2);
-    expect(within(panel).getAllByText("未观测")).toHaveLength(5);
-    expect(screen.getByTestId("progress-terminal")).toHaveTextContent("会话已停止 · 客户端已离场（正常离场）");
+    expect(within(panel).getAllByText("看到了")).toHaveLength(2);
+    expect(within(panel).getAllByText("没读到")).toHaveLength(5);
+    expect(screen.getByTestId("progress-terminal")).toHaveTextContent("会话已停止 · 游戏客户端退出（正常结束）");
   });
 
   it("不可达：断连计数、重试间隔与时间线失败一起说，面板不展示缓存阶段", async () => {
@@ -175,13 +175,13 @@ describe("Gateway 真实传输：会话阶段只从台账行读出", () => {
     }) as unknown as typeof fetch;
     render(<App config={CONFIG} />);
 
-    expect(await screen.findByTestId("read-failure")).toHaveTextContent("disconnected");
+    expect(await screen.findByTestId("read-failure")).toHaveTextContent("不可达");
     expect(screen.getByTestId("poll-state")).toHaveTextContent(
-      /^断连 · 连续 1 次读取失败 · 已持续 \d+ 秒 · 尚无成功读数 · 每 5 秒自动重试$/,
+      /^没有连上 · 连续 1 次读取失败，已经持续 \d+ 秒 · 每 5 秒自动重试$/,
     );
-    expect(screen.getByTestId("progress-failure")).toHaveTextContent("时间线读取失败（disconnected）");
+    expect(screen.getByTestId("progress-failure")).toHaveTextContent("经历记录这次没有读到");
     expect(screen.queryByTestId("progress-counts")).toBeNull();
-    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实读数");
+    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实数据");
   });
 
   it("断连计数跟着每次失败的轮询走，断开时长从首次失败起算", async () => {
@@ -200,8 +200,8 @@ describe("Gateway 真实传输：会话阶段只从台账行读出", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(screen.getByTestId("poll-state")).toHaveTextContent("断连 · 连续 1 次读取失败");
-    expect(screen.getByTestId("poll-state")).toHaveTextContent(/已持续 \d+ 秒/);
+    expect(screen.getByTestId("poll-state")).toHaveTextContent("没有连上 · 连续 1 次读取失败");
+    expect(screen.getByTestId("poll-state")).toHaveTextContent(/已经持续 \d+ 秒/);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3 * POLL_INTERVAL_MS);
@@ -212,8 +212,8 @@ describe("Gateway 真实传输：会话阶段只从台账行读出", () => {
     expect(screen.getByTestId("poll-state")).toHaveTextContent(/连续 ([3-9]|\d{2,}) 次读取失败/);
     // And the span must be measured from the first failure, not re-stamped by the last
     // one: re-stamping would hold it under one poll interval (≤ 5 秒) forever.
-    expect(screen.getByTestId("poll-state")).toHaveTextContent(/已持续 ([1-5]\d|60) 秒/);
-    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实读数");
+    expect(screen.getByTestId("poll-state")).toHaveTextContent(/已经持续 ([1-5]\d|60) 秒/);
+    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实数据");
     expect(screen.getByTestId("data-source-banner")).not.toHaveTextContent("模拟数据");
   });
 
@@ -243,26 +243,26 @@ describe("Gateway 真实传输：会话阶段只从台账行读出", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     // Internal control: a page that has only ever read cleanly says nothing about breaks.
-    expect(screen.getByTestId("poll-state")).toHaveTextContent(/^读数正常/);
+    expect(screen.getByTestId("poll-state")).toHaveTextContent(/^已连上/);
     expect(screen.getByTestId("poll-state")).not.toHaveTextContent("中断");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3 * POLL_INTERVAL_MS);
     });
-    expect(screen.getByTestId("poll-state")).toHaveTextContent("断连 · 连续 3 次读取失败");
+    expect(screen.getByTestId("poll-state")).toHaveTextContent("没有连上 · 连续 3 次读取失败");
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
     });
     expect(snapshotPolls).toBeGreaterThanOrEqual(5);
     expect(screen.getByTestId("poll-state")).toHaveTextContent(
-      /^读数正常 · 末次成功 .* · 每 5 秒轮询 · 已自行恢复 1 次读取中断（最近连续 3 次失败、持续 \d+ 秒）$/,
+      /^已连上 · .*更新 · 每 5 秒自动刷新 · 中途断过 1 次（持续 .*），已自己恢复$/,
     );
     // The span is the whole break, not the gap since the last refusal: three failed
     // intervals after the chain broke cannot read as under one interval (≤ 5 秒).
     expect(screen.getByTestId("poll-state")).toHaveTextContent(/持续 (1[0-9]|[2-9]\d|\d{3,}) 秒/);
     // Recovery is not a new source: still the same real Gateway, no mock descriptor.
-    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实读数");
+    expect(screen.getByTestId("data-source-banner")).toHaveTextContent("真实数据");
     expect(screen.getByTestId("data-source-banner")).not.toHaveTextContent("模拟数据");
     expect(screen.queryByTestId("read-failure")).toBeNull();
   });
@@ -273,24 +273,24 @@ describe("Gateway 活体捕获：会话内与会话后各自渲染自己的读�
     serveTimeline(REAL_IN_SESSION_TIMELINE_WIRE, REAL_IN_SESSION_SNAPSHOT_WIRE);
     render(<App config={CONFIG} />);
 
-    expect(await screen.findByTestId("data-source-banner")).toHaveTextContent("真实读数");
+    expect(await screen.findByTestId("data-source-banner")).toHaveTextContent("真实数据");
     expect((await screen.findAllByText("kin-lan87b-join")).length).toBeGreaterThan(0);
 
     const kin = screen.getByTestId("panel-kin");
     await waitFor(() => expect(within(kin).getAllByText("已连接")).toHaveLength(2));
     expect(kin).not.toHaveTextContent("已失联");
 
-    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("租约授予 2 次"));
+    await waitFor(() => expect(screen.getByTestId("progress-counts")).toHaveTextContent("拿到操作权 2 次"));
     expect(screen.queryByTestId("progress-unpinned")).toBeNull();
     const panel = screen.getByTestId("panel-session-progress");
-    expect(within(panel).getAllByText("已观测")).toHaveLength(6);
-    expect(within(panel).getAllByText("未观测")).toHaveLength(1);
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：输入租约已释放");
-    expect(screen.getByTestId("progress-running")).toHaveTextContent("本会话尚未离场");
+    expect(within(panel).getAllByText("看到了")).toHaveLength(6);
+    expect(within(panel).getAllByText("没读到")).toHaveLength(1);
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：交还操作权");
+    expect(screen.getByTestId("progress-running")).toHaveTextContent("这次会话还没离场");
     expect(screen.queryByTestId("progress-terminal")).toBeNull();
   });
 
-  it("会话结束后：同一面板改报两条已失联，链路读数跟着台账行序走", async () => {
+  it("会话结束后：同一面板改报两条已失联，链路读数跟着运行记录行序走", async () => {
     serveTimeline(REAL_IN_SESSION_TIMELINE_WIRE, REAL_AFTER_SESSION_SNAPSHOT_WIRE);
     render(<App config={CONFIG} />);
 
@@ -307,8 +307,8 @@ describe("Gateway 活体捕获：会话内与会话后各自渲染自己的读�
     serveTimeline(REAL_IN_SESSION_TIMELINE_WIRE.slice(0, 8), REAL_IN_SESSION_SNAPSHOT_WIRE);
     render(<App config={CONFIG} />);
 
-    expect(await screen.findByTestId("progress-unpinned")).toHaveTextContent("无法锚定到单次会话");
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("租约授予 2 次");
-    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：输入租约已释放");
+    expect(await screen.findByTestId("progress-unpinned")).toHaveTextContent("可能混着不止一次会话");
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("拿到操作权 2 次");
+    expect(screen.getByTestId("progress-counts")).toHaveTextContent("最远到：交还操作权");
   });
 });

@@ -28,43 +28,43 @@ export function ExperiencesPanel({ experiences }: {
       && terms.every((term) => text.includes(term));
   }) ?? [];
   const hasFilter = query !== "" || source !== "all" || result !== "all";
-  return <Panel title="最近行为经历" testId="panel-experiences"
-    note="最多 8 条同角色台账记录，可含当前运行；不是某次模型调用的精确输入。过去结果不证明当前世界、背包或权限，不提供动作重放。历史记录不携带当时的决策模式（当时的本地执行也可能是旧实现的隐式失败回退），不能判定；来源 token 保持记录时的原样，不按今天的配置或运行解释。">
+  return <Panel title="他最近做过的事" testId="panel-experiences"
+    note="最多 8 条，可能包含这次正在跑的会话。以前做成或没做成，都不代表现在还能做；这里也不能重放动作。记录里没写当时的决定方式，本地执行也可能是旧版本失败后的回退，所以不回头猜。">
     {records === null ? <p className={styles.state}>
-      {experiences !== undefined && "gap" in experiences ? experiences.gap.reason : "接口尚未提供经历读数。"}
+      {experiences !== undefined && "gap" in experiences ? experiences.gap.reason : "现在还没有读到经历。"}
     </p> : <>
       <div className={controls.toolbar}>
-        <label className={controls.searchLabel}>搜索经历
+        <label className={controls.searchLabel}>搜索
           <input className={controls.search} type="search" value={query}
-            placeholder="技能、原因、事件或运行引用…" onChange={(event) => setQuery(event.target.value)} />
+            placeholder="动作、原因或编号…" onChange={(event) => setQuery(event.target.value)} />
         </label>
-        <label className={controls.searchLabel}>经历决策来源
+        <label className={controls.searchLabel}>谁做的决定
           <select className={controls.search} value={source} onChange={(event) => setSource(event.target.value)}>
-            <option value="all">全部记录来源</option>
+            <option value="all">全部来源</option>
             {Object.entries(SOURCES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
-        <label className={controls.searchLabel}>经历结果
+        <label className={controls.searchLabel}>结果
           <select className={controls.search} value={result} onChange={(event) => setResult(event.target.value)}>
             <option value="all">全部结果</option>
             {Object.entries(RESULTS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
         <button type="button" className={controls.chip} disabled={!hasFilter}
-          onClick={() => { setQuery(""); setSource("all"); setResult("all"); }}>清除经历筛选</button>
+          onClick={() => { setQuery(""); setSource("all"); setResult("all"); }}>清除筛选</button>
       </div>
-      <p className={styles.state} role="status">显示 {shown.length} / {records.length} 条已加载经历；不代表完整历史。</p>
-      {records.length === 0 ? <p className={styles.state}>已读取台账，尚无行为经历记录。</p>
-        : shown.length === 0 ? <p className={styles.state}>当前已加载经历中无匹配记录。</p> : null}
-      <ol aria-label="最近行为经历">
+      <p className={styles.state} role="status">显示 {shown.length} / {records.length} 条；不代表全部经历。</p>
+      {records.length === 0 ? <p className={styles.state}>读到了记录，但还没有做过什么。</p>
+        : shown.length === 0 ? <p className={styles.state}>读到的经历里没有符合条件的。</p> : null}
+      <ol aria-label="他最近做过的事">
       {shown.map((record) => <li key={record.event_id}>
         <h3>{record.skill} · {RESULTS[record.result] ?? record.result}</h3>
-        <p>{formatDateTime(record.observed_at_utc)} · 决策来源：{SOURCES[record.decision_source] ?? record.decision_source}</p>
+        <p>{formatDateTime(record.observed_at_utc)} · 谁做的决定：{SOURCES[record.decision_source] ?? record.decision_source}</p>
         {record.reason ? <p>原因：{record.reason}</p> : null}
-        <details><summary>事件与运行引用</summary>
+        <details><summary>这次动作的编号</summary>
           <p className={styles.mono}>event={record.event_id} · position={record.event_position}</p>
           <p className={styles.mono}>run={record.run_id} · session={record.session_id ?? "未记录"}</p>
-          <p>CORE 台账历史结果；当前世界适用性未知。</p>
+          <p>这是当时记下的结果，不代表现在还能做同样的事。</p>
         </details>
       </li>)}
     </ol></>}

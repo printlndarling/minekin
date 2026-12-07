@@ -60,19 +60,19 @@ export interface SessionProgress {
 const LAUNCH_ROW = "SessionProcessStarted";
 
 const STAGE_SPECS: readonly { key: string; label: string; eventType: string }[] = [
-  { key: "launch", label: "客户端进程已启动", eventType: LAUNCH_ROW },
-  { key: "hello", label: "Bridge 握手被接受", eventType: "BridgeHelloAccepted" },
-  { key: "join", label: "服务端观察到入服", eventType: "JoinObserved" },
-  { key: "playable", label: "会话进入可玩", eventType: "PlayableEstablished" },
-  { key: "lease", label: "输入租约已授予", eventType: "InputLeaseGranted" },
-  { key: "release", label: "输入租约已释放", eventType: "InputReleased" },
-  { key: "exit", label: "客户端进程已离场", eventType: "ClientProcessExited" },
+  { key: "launch", label: "游戏客户端启动", eventType: LAUNCH_ROW },
+  { key: "hello", label: "游戏内连接接通", eventType: "BridgeHelloAccepted" },
+  { key: "join", label: "服务器看到他进入", eventType: "JoinObserved" },
+  { key: "playable", label: "可以开始玩了", eventType: "PlayableEstablished" },
+  { key: "lease", label: "拿到操作权", eventType: "InputLeaseGranted" },
+  { key: "release", label: "交还操作权", eventType: "InputReleased" },
+  { key: "exit", label: "游戏客户端退出", eventType: "ClientProcessExited" },
 ];
 
 const TERMINAL_SPECS: readonly { eventType: string; label: string; failed: boolean }[] = [
-  { eventType: "SessionProcessFailed", label: "客户端启动失败", failed: true },
-  { eventType: "SessionInterrupted", label: "会话被中断", failed: true },
-  { eventType: "ClientProcessExited", label: "客户端已离场", failed: false },
+  { eventType: "SessionProcessFailed", label: "游戏客户端没有启动", failed: true },
+  { eventType: "SessionInterrupted", label: "会话中断了", failed: true },
+  { eventType: "ClientProcessExited", label: "游戏客户端退出", failed: false },
 ];
 
 /** The ledger position behind a `ledger://kin/123` reference, when it is readable. */
