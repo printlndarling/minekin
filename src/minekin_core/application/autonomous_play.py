@@ -41,6 +41,7 @@ from minekin_core.application.player_mind import (
     MindDecisionKind,
     MindIntent,
     PlayerMind,
+    danger_since,
     observation_ref,
     place_of_reading,
     safety_need,
@@ -479,11 +480,33 @@ async def run_autonomous_loop(
         if steps and current_ref == asked_on:
             stop_reason = NO_FRESH_OBSERVATION
             break
+
         # The model call is a blocking socket round-trip (see adapters/model/openai_compatible),
         # so it goes to a worker thread: run here on the loop, a real endpoint would freeze the
         # event loop for its full `timeout_ms`, starving the IPC reader and the stop-request
         # watcher alike — which is how a cooperative release became a forced SIGTERM (exit 143).
-        intent = await asyncio.to_thread(mind.next_intent, reading)
+        def danger(
+            _reading: WorldObservationValue | None = reading,
+            _death_count: int = death_count,
+        ) -> bool:
+            """The watch handed to the provider: has the wait already outlived safety?
+
+            A death transition is the store's own count; the reading-level facts are
+            `danger_since`. A hostile already on the decision reading is the model's
+            choice, not a reason to cut the wait. The two values are bound as defaults so
+            this closure stays about the iteration that built it.
+            """
+
+            return observations.death_count != _death_count or danger_since(
+                _reading, observations.latest
+            )
+
+        intent = await asyncio.to_thread(
+            mind.next_intent,
+            reading,
+            abort=danger,
+            latest=lambda: observations.latest,
+        )
         ending = _session_ending(skills)
         if ending is not None:
             mind.observe(observations.latest)

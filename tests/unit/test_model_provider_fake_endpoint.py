@@ -1223,6 +1223,134 @@ def test_a_timeout_is_retried_once_and_the_record_carries_the_attempts(
     assert record.request_bytes == len(endpoint.arrivals[-1].body.encode("utf-8"))
 
 
+def watch_after(seconds: float) -> Callable[[], bool]:
+    """A danger watch that starts false and fires once enough wall time has passed."""
+
+    started = time.monotonic()
+    return lambda: time.monotonic() - started >= seconds
+
+
+def test_a_danger_watch_ends_the_wait_as_a_named_cancellation_not_a_timeout(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    """The 2026-12-07 night runs: the body was killed while the model was still answering,
+    and every step chosen for the living body was discarded on arrival. The watch ends the
+    wait itself. The result is its own word -- not the endpoint's timeout, which nothing
+    expired for -- and the record says one attempt and no usage, because nothing was
+    reported."""
+
+    endpoint = serve(Behavior(body=decision_content("chop_tree", "late"), sleep_s=1.0))
+    provider = OpenAICompatibleProvider(config_for(endpoint, timeout_ms=2_000), environment())
+
+    started = time.monotonic()
+    answered = provider.decide(offer(), abort=watch_after(0.15))
+    elapsed = time.monotonic() - started
+
+    assert isinstance(answered, ModelUnavailable)
+    assert answered.reason is UnavailableReason.CANCELLED
+    assert answered.outcome is CallOutcome.CANCELLED
+    assert len(endpoint.arrivals) == 1
+    assert len(provider.ledger.records) == 1
+    record = provider.ledger.records[0]
+    assert record.outcome is CallOutcome.CANCELLED
+    assert record.reason is UnavailableReason.CANCELLED
+    assert record.attempts == 1
+    assert record.phase == "cancelled"
+    assert (record.request_tokens, record.response_tokens) == (None, None)
+    assert record.elapsed_ms is not None and record.elapsed_ms >= 150
+    # It stopped at the watch, not when the endpoint's second-long answer arrived.
+    assert elapsed < 0.9
+
+
+def test_a_cancelled_call_is_not_retried(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    """A cancellation is the local side's decision, not a failure to retry: with a second
+    attempt configured, the call still makes one request and files one attempt. Re-asking
+    would send the same question after the body moved on, and its answer would be stale."""
+
+    endpoint = serve(Behavior(body=decision_content("chop_tree", "late"), sleep_s=1.0))
+    provider = OpenAICompatibleProvider(
+        config_for(endpoint, timeout_ms=2_000, max_attempts=2), environment()
+    )
+
+    answered = provider.decide(offer(), abort=watch_after(0.15))
+
+    assert isinstance(answered, ModelUnavailable)
+    assert answered.reason is UnavailableReason.CANCELLED
+    assert len(endpoint.arrivals) == 1
+    assert provider.ledger.records[0].attempts == 1
+
+
+def test_the_abandoned_exchange_never_parses_or_accounts_the_late_answer(
+    serve: Callable[[Behavior], Endpoint], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The exchange thread is abandoned, not joined into the accounting: when its bytes
+    finally arrive nobody reads them, no second record appears, and nothing of the answer
+    reaches a log line. The one record stands as the whole of what this call cost."""
+
+    endpoint = serve(Behavior(body=decision_content("chop_tree", "late"), sleep_s=0.3))
+    provider = OpenAICompatibleProvider(config_for(endpoint, timeout_ms=2_000), environment())
+
+    with caplog.at_level(logging.INFO):
+        answered = provider.decide(offer(), abort=watch_after(0.1))
+        # Past the point where the endpoint's answer lands and the abandoned thread ends.
+        time.sleep(0.4)
+
+    assert isinstance(answered, ModelUnavailable)
+    assert answered.reason is UnavailableReason.CANCELLED
+    assert len(provider.ledger.records) == 1
+    assert provider.ledger.records[0].outcome is CallOutcome.CANCELLED
+    assert provider.ledger.records[0].request_tokens is None
+    assert "model call returned" not in caplog.text
+
+
+def test_a_later_call_appends_cleanly_while_the_abandoned_exchange_is_still_running(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    """The next decision does not wait for the abandoned one: the endpoint answers the new
+    request on its own connection while the first is still sleeping, and the ledger holds
+    the two calls in the order the caller made them."""
+
+    endpoint = serve(Behavior(body=decision_content("chop_tree", "late"), sleep_first_s=0.5))
+    provider = OpenAICompatibleProvider(config_for(endpoint, timeout_ms=2_000), environment())
+
+    cancelled = provider.decide(offer(), abort=watch_after(0.15))
+    answered = provider.decide(offer())
+
+    assert isinstance(cancelled, ModelUnavailable)
+    assert cancelled.reason is UnavailableReason.CANCELLED
+    assert isinstance(answered, Decision)
+    assert [(record.outcome, record.attempts) for record in provider.ledger.records] == [
+        (CallOutcome.CANCELLED, 1),
+        (CallOutcome.OK, 1),
+    ]
+
+
+def test_the_watch_is_polled_on_the_calling_thread_only(
+    serve: Callable[[Behavior], Endpoint],
+) -> None:
+    """The predicate reads the observation store, and the store's readers stay on the
+    thread that owns the call. The exchange thread only carries the request and its
+    result; every poll is made where `decide` was called."""
+
+    endpoint = serve(Behavior(body=decision_content("chop_tree", "late"), sleep_s=1.0))
+    provider = OpenAICompatibleProvider(config_for(endpoint, timeout_ms=2_000), environment())
+    caller = threading.get_ident()
+    seen: list[int] = []
+
+    def watch() -> bool:
+        seen.append(threading.get_ident())
+        return len(seen) >= 3
+
+    answered = provider.decide(offer(), abort=watch)
+
+    assert isinstance(answered, ModelUnavailable)
+    assert answered.reason is UnavailableReason.CANCELLED
+    assert seen
+    assert set(seen) == {caller}
+
+
 def test_every_record_names_the_size_of_the_ask(
     serve: Callable[[Behavior], Endpoint],
 ) -> None:

@@ -1,5 +1,7 @@
 """A refused live probe must not claim that local actions replaced the model."""
 
+from collections.abc import Callable
+
 import pytest
 from tools import probe_real_model_decision as probe
 
@@ -16,7 +18,12 @@ def test_provider_rejection_is_reported_as_a_hold_without_claiming_local_fallbac
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class Provider:
-        def decide(self, request: DecisionRequest) -> ModelUnavailable:
+        def decide(
+            self,
+            request: DecisionRequest,
+            *,
+            abort: Callable[[], bool] | None = None,
+        ) -> ModelUnavailable:
             return ModelUnavailable(UnavailableReason.PROVIDER_STATUS, 400)
 
     monkeypatch.setattr(probe.config, "load_local_environment", lambda: None)

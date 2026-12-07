@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -126,7 +126,12 @@ class Provider:
         self.target = target
         self.requests: list[DecisionRequest] = []
 
-    def decide(self, request: DecisionRequest) -> Decision:
+    def decide(
+        self,
+        request: DecisionRequest,
+        *,
+        abort: Callable[[], bool] | None = None,
+    ) -> Decision:
         self.requests.append(request)
         return Decision(
             skill_id="craft_take_result",
@@ -458,7 +463,12 @@ class SkillProvider:
         self.skill_id = skill_id
         self.requests: list[DecisionRequest] = []
 
-    def decide(self, request: DecisionRequest) -> Decision:
+    def decide(
+        self,
+        request: DecisionRequest,
+        *,
+        abort: Callable[[], bool] | None = None,
+    ) -> Decision:
         self.requests.append(request)
         arguments: dict[str, object] = {}
         if self.skill_id == "select_hotbar":

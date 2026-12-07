@@ -15,7 +15,7 @@ from here — the port is structural, so an implementation has no reason to know
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -48,7 +48,9 @@ class ModelProvider(Protocol):
     takes the same conservative path whatever arrived.
     """
 
-    def decide(self, request: DecisionRequest) -> Decision | ModelUnavailable: ...
+    def decide(
+        self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+    ) -> Decision | ModelUnavailable: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,9 +64,13 @@ class OffModelProvider:
 
     reason: UnavailableReason = UnavailableReason.MODEL_NOT_CONFIGURED
 
-    def decide(self, request: DecisionRequest) -> Decision | ModelUnavailable:
+    def decide(
+        self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+    ) -> Decision | ModelUnavailable:
         # `request` is unread on purpose: there is nothing here to weigh, and a provider
         # that could inspect it would be a provider someone might mistake for a model.
+        # `abort` is ignored for the same reason: there is no wait to end.
+        del abort
         return ModelUnavailable(self.reason)
 
 

@@ -34,6 +34,7 @@ from minekin_core.domain.model_access import (
     CostLedger,
     CostRecord,
     ModelConfig,
+    ModelUnavailable,
     UnavailableReason,
     cost_ledger_for,
     estimate_cost_micro,
@@ -118,6 +119,19 @@ def test_nothing_reported_is_priced_as_nothing_and_stays_absent() -> None:
     timeout = account.records[1]
     assert (timeout.request_tokens, timeout.response_tokens) == (None, None)
     assert timeout.estimated_cost == 0
+
+
+def test_a_cancelled_reason_files_a_cancelled_outcome() -> None:
+    """The local side's own stop is not a timeout the endpoint caused and not a call that
+    never left. It keeps its own outcome so a projection can count how often the model
+    wait was cut short, and the usage stays absent rather than becoming a priced zero."""
+
+    assert ModelUnavailable(UnavailableReason.CANCELLED).outcome is CallOutcome.CANCELLED
+    assert ModelUnavailable(UnavailableReason.CANCELLED).as_document() == {
+        "reason": "CANCELLED",
+        "status_code": None,
+        "outcome": "cancelled",
+    }
 
 
 def test_zero_tokens_are_a_number_and_absence_is_not_the_same_fact() -> None:

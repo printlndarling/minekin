@@ -52,10 +52,12 @@ from minekin_core.application.player_mind import (
     craft_blocker,
     craft_options,
     crafting_grid_side,
+    danger_since,
     feasible_skill_ids,
     mind_for,
     needs_from,
     next_craft,
+    observation_ref,
     observation_summary,
     place_of_reading,
     screen_open,
@@ -219,7 +221,9 @@ class ScriptedProvider:
         self.answers = list(answers)
         self.requests: list[DecisionRequest] = []
 
-    def decide(self, request: DecisionRequest) -> Decision | ModelUnavailable:
+    def decide(
+        self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+    ) -> Decision | ModelUnavailable:
         self.requests.append(request)
         if not self.answers:
             return ModelUnavailable(UnavailableReason.NOTHING_FEASIBLE)
@@ -2852,6 +2856,106 @@ def test_a_dead_reading_after_a_respawn_keeps_the_configured_budget() -> None:
 
     assert provider.requests[-1].timeout_ms is None
     assert again.skill == "respawn"
+
+
+def test_danger_since_names_death_health_drop_and_a_new_hostile_only() -> None:
+    """The watch's reading-level facts, each one on its own: the body died, the health
+    fell, or a hostile came inside swing reach that the decision reading did not have.
+    A louder need (food fell), a hostile already in reach, a hostile out of reach or out
+    of sight, a different generation and a dead decision reading all leave the wait
+    alone — none of them says the answer about to land is about to be dangerous."""
+
+    decided = reading(tick=100)
+    assert not danger_since(decided, reading(tick=120))
+    assert not danger_since(decided, reading(tick=120, self_state=replace(state(), food=10)))
+    assert danger_since(decided, reading(tick=120, self_state=replace(state(), health=12)))
+    assert danger_since(decided, reading(tick=120, self_state=replace(state(), alive=False)))
+    assert not danger_since(None, reading(tick=120, self_state=replace(state(), alive=False)))
+    assert not danger_since(decided, None)
+    assert not danger_since(
+        decided,
+        replace(reading(tick=120, self_state=replace(state(), alive=False)), generation=2),
+    )
+    assert not danger_since(reading(self_state=replace(state(), alive=False)), reading(tick=120))
+
+    assert danger_since(decided, reading(tick=120, entities=(slime(),)))
+    assert not danger_since(reading(entities=(slime(),)), reading(tick=120, entities=(slime(),)))
+    assert not danger_since(decided, reading(tick=120, entities=(slime(at=5.0),)))
+    assert not danger_since(decided, reading(tick=120, entities=(slime(los=False),)))
+    assert not danger_since(decided, reading(tick=120, entities=(pig(),)))
+
+
+def test_a_cancelled_answer_refreshes_to_the_newer_reading_and_takes_the_one_retreat() -> None:
+    """The model was answering when the watch fired. The answer is not run and the
+    reading that raised the watch is the one the local protection is built on: the step
+    goes out as a named cancellation against the newer reading, not against the one the
+    model was asked about."""
+
+    mind, _ = mind_with(
+        Decision(skill_id="turn_to", reason="look", intent_generation=1),
+        policy=DecisionPolicy.MODEL,
+    )
+    hurt = reading(tick=160, self_state=replace(state(), health=12))
+    leaving = mind.next_intent(reading(tick=100), abort=lambda: True, latest=lambda: hurt)
+
+    assert leaving.skill == "retreat"
+    assert leaving.source == DECISION_FROM_LOCAL
+    assert leaving.model_refusal == "CANCELLED"
+    assert mind.last_model_refusal == "CANCELLED"
+    assert leaving.observation_ref == observation_ref(hurt)
+
+
+def test_a_cancelled_answer_on_a_dead_newer_reading_holds_instead_of_retreating() -> None:
+    """Nothing can be taken away from a body that is already dead; the only step it can
+    offer is respawn, and the local layer may not take it. The run stops under the
+    cancellation with the dead reading named, instead of inventing a retreat."""
+
+    mind, _ = mind_with(
+        Decision(skill_id="turn_to", reason="look", intent_generation=1),
+        policy=DecisionPolicy.MODEL,
+    )
+    dead = reading(tick=160, self_state=replace(state(alive=False), respawn_available=True))
+    held = mind.next_intent(reading(tick=100), abort=lambda: True, latest=lambda: dead)
+
+    assert held.kind is MindDecisionKind.HOLD
+    assert held.model_refusal == "CANCELLED"
+    assert held.observation_ref == observation_ref(dead)
+
+
+def test_a_provider_that_ignores_the_watch_cannot_apply_a_dangerous_answer() -> None:
+    """The provider poll is the first line; the mind's own read after the answer is the
+    second. An adapter that answers anyway while the world turned deadly cannot get that
+    answer applied — it is discarded as the same named cancellation, and the newer
+    reading's protection still runs."""
+
+    class LateProvider:
+        def __init__(self) -> None:
+            self.danger = False
+
+        def decide(
+            self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+        ) -> Decision | ModelUnavailable:
+            del request, abort
+            self.danger = True
+            return Decision(skill_id="turn_to", reason="look", intent_generation=1)
+
+    provider = LateProvider()
+    mind = mind_for(
+        provider,
+        CostLedger(run_cost_cap=CAP),
+        kin_id="kin-01",
+        persona_seed="seed-9",
+        goal=GOAL,
+        policy=DecisionPolicy.MODEL,
+    )
+    hurt = reading(tick=160, self_state=replace(state(), health=12))
+    leaving = mind.next_intent(
+        reading(tick=100), abort=lambda: provider.danger, latest=lambda: hurt
+    )
+
+    assert leaving.skill == "retreat"
+    assert leaving.model_refusal == "CANCELLED"
+    assert leaving.observation_ref == observation_ref(hurt)
 
 
 def test_the_model_is_told_a_respawn_just_happened_and_when_the_ground_is_left() -> None:

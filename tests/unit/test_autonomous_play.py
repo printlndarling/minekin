@@ -45,6 +45,7 @@ from minekin_core.application.player_mind import (
     MindIntent,
     PlayerMind,
     mind_for,
+    observation_ref,
 )
 from minekin_core.application.skill_plan import SkillPlan
 from minekin_core.application.world_observation import WorldObservationStore
@@ -77,6 +78,7 @@ from minekin_core.domain.model_access import (
 from minekin_core.domain.perception import (
     AimKind,
     AimTargetValue,
+    EntityCandidate,
     GuiScreenValue,
     InventoryStackValue,
     InventoryValue,
@@ -120,13 +122,15 @@ def reading(
     items: tuple[tuple[int, str, int], ...] = (),
     selected_slot: int | None = None,
     food: int = 20,
+    health: float = 20.0,
     aim: AimTargetValue | None = None,
+    entities: tuple[EntityCandidate, ...] = (),
 ) -> WorldObservationValue:
     return WorldObservationValue(
         generation=1,
         game_tick=tick,
         self_state=SelfStateValue(
-            health=20.0,
+            health=health,
             max_health=20.0,
             food=food,
             saturation=5.0,
@@ -143,7 +147,7 @@ def reading(
                 for slot, item_id, count in items
             ),
         ),
-        visible_entities=(),
+        visible_entities=entities,
         mining=None,
         gui=None,
     )
@@ -323,7 +327,9 @@ class _OneShotProvider:
         self.answer = answer
         self.used = False
 
-    def decide(self, request: object) -> Decision | ModelUnavailable:
+    def decide(
+        self, request: object, *, abort: Callable[[], bool] | None = None
+    ) -> Decision | ModelUnavailable:
         del request
         if self.used:
             return ModelUnavailable(UnavailableReason.TRANSPORT_FAILURE)
@@ -346,7 +352,7 @@ class _BlockingProvider:
         self.ticks_at_start = 0
         self.ticks_at_end = 0
 
-    def decide(self, request: object) -> Decision:
+    def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
         del request
         self.ticks_at_start = self.probe()
         time.sleep(self.delay)
@@ -892,7 +898,7 @@ def test_model_choice_is_rechecked_when_a_screen_opens_during_decision() -> None
     skills = TapeSkills(stage, {"turn_to": confirmed()})
 
     class OpeningScreenProvider:
-        def decide(self, request: object) -> Decision:
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
             del request
             stage.advance()
             return Decision(
@@ -934,7 +940,7 @@ def test_the_loop_eats_when_the_bar_is_low_and_the_bag_holds_a_meal() -> None:
     assert mind.goal_met is False
 
 
-@pytest.mark.parametrize("change", ["health", "hunger", "generation", "missing"])
+@pytest.mark.parametrize("change", ["hunger", "generation", "missing"])
 def test_model_choice_is_invalidated_by_new_safety_or_world_context(change: str) -> None:
     first = reading(
         items=((0, "minecraft:apple", 2),), aim=AimTargetValue(game_tick=100, kind=AimKind.MISS)
@@ -944,9 +950,7 @@ def test_model_choice_is_invalidated_by_new_safety_or_world_context(change: str)
         items=((0, "minecraft:apple", 2),),
         aim=AimTargetValue(game_tick=120, kind=AimKind.MISS),
     )
-    if change == "health":
-        later = replace(later, self_state=replace(later.self_state, health=4))
-    elif change == "hunger":
+    if change == "hunger":
         later = replace(later, self_state=replace(later.self_state, food=4))
     elif change == "generation":
         later = replace(later, generation=2)
@@ -956,7 +960,7 @@ def test_model_choice_is_invalidated_by_new_safety_or_world_context(change: str)
     skills = TapeSkills(stage, {"turn_to": confirmed()})
 
     class ChangingBodyProvider:
-        def decide(self, request: object) -> Decision:
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
             del request
             stage.advance()
             return Decision(
@@ -981,7 +985,7 @@ def test_death_during_model_choice_has_priority_over_the_step_budget() -> None:
     skills = TapeSkills(stage, {"turn_to": confirmed()})
 
     class DyingProvider:
-        def decide(self, request: object) -> Decision:
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
             del request
             stage.advance()
             return Decision(
@@ -996,6 +1000,81 @@ def test_death_during_model_choice_has_priority_over_the_step_budget() -> None:
     assert skills.ran == []
     assert result.stop_reason == "PLAYER_DEAD"
     assert mind.attempts == {}
+    assert mind.last_model_refusal == "CANCELLED"
+
+
+def test_damage_arriving_during_the_model_wait_ends_the_wait_and_runs_the_retreat() -> None:
+    """The 2026-12-07 night runs: the body was hit and killed while the model was still
+    answering, and the step it chose for the living body was either discarded or run
+    against a body that no longer matched. The loop now hands the provider a danger watch;
+    this cell shows the result end to end: the answer is not run, the step is built on the
+    reading that showed the hit, and it is the one bounded retreat."""
+
+    first = reading()
+    hurt = reading(tick=120, health=4)
+    stage = Stage(first, hurt)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class LateProvider:
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request
+            stage.advance()
+            return Decision(
+                skill_id="turn_to",
+                reason="inspect",
+                intent_generation=1,
+                arguments={"yaw_degrees": 0.0, "pitch_degrees": 30.0},
+            )
+
+    mind = mind_for(LateProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=1)
+
+    assert [name for name, _ in skills.ran] == ["retreat"]
+    step = result.steps[0]
+    assert step.intent.skill == "retreat"
+    assert step.intent.source == "local_reflection"
+    assert step.intent.model_refusal == "CANCELLED"
+    assert step.intent.observation_ref == observation_ref(hurt)
+    assert step.outcome.result is ActionResultClass.CONFIRMED
+
+
+def test_a_threat_already_on_the_decision_reading_does_not_cut_the_model_wait() -> None:
+    """The watch reacts to danger the decision reading did not have. A hostile that was
+    already in reach when the model was asked is part of the question, not a reason to
+    throw the answer away: the model's choice runs."""
+
+    zombie = EntityCandidate(
+        observation_id="e-zombie",
+        entity_type="minecraft:zombie",
+        relative_x=2.0,
+        relative_y=0.0,
+        relative_z=0.0,
+        line_of_sight=True,
+    )
+    first = reading(entities=(zombie,))
+    later = reading(tick=120, entities=(zombie,))
+    stage = Stage(first, later)
+    skills = TapeSkills(stage, {"turn_to": confirmed()})
+
+    class LateProvider:
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request
+            stage.advance()
+            return Decision(
+                skill_id="turn_to",
+                reason="inspect",
+                intent_generation=1,
+                arguments={"yaw_degrees": 0.0, "pitch_degrees": 30.0},
+            )
+
+    mind = mind_for(LateProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=1)
+
+    assert [name for name, _ in skills.ran] == ["turn_to"]
+    step = result.steps[0]
+    assert step.intent.source == "model"
+    assert step.intent.model_refusal == ""
+    assert step.outcome.result is ActionResultClass.CONFIRMED
 
 
 def test_dead_body_does_not_satisfy_a_goal_even_with_last_held_inventory() -> None:
@@ -1054,7 +1133,9 @@ def test_changed_safety_replans_using_current_body_without_spending_retries() ->
         def __init__(self) -> None:
             self.needs: list[int] = []
 
-        def decide(self, request: DecisionRequest) -> Decision:
+        def decide(
+            self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+        ) -> Decision:
             self.needs.append(request.needs["safety"])
             if len(self.needs) == 1:
                 stage.advance()
@@ -1106,7 +1187,9 @@ def test_a_local_retreat_survives_the_newer_reading_it_answers(health: float) ->
         def __init__(self) -> None:
             self.calls = 0
 
-        def decide(self, request: DecisionRequest) -> Decision | ModelUnavailable:
+        def decide(
+            self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+        ) -> Decision | ModelUnavailable:
             del request
             self.calls += 1
             if self.calls == 1:
@@ -1128,7 +1211,6 @@ def test_a_local_retreat_survives_the_newer_reading_it_answers(health: float) ->
 @pytest.mark.parametrize(
     ("health_before", "food_before", "health_after", "food_after"),
     [
-        (20, 20, 19, 19),
         (4, 20, 6, 20),
         (20, 4, 20, 8),
     ],
@@ -1144,7 +1226,7 @@ def test_advancing_or_improving_body_does_not_invalidate_a_feasible_decision(
     skills = TapeSkills(stage, {"turn_to": confirmed()})
 
     class AdvancingProvider:
-        def decide(self, request: object) -> Decision:
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
             del request
             stage.advance()
             return Decision(
@@ -1199,7 +1281,9 @@ def test_death_then_live_during_model_call_cannot_reuse_the_old_decision() -> No
         skills = TapeSkills(Stage(first), {"turn_to": confirmed()})
 
         class RevivingProvider:
-            def decide(self, request: object) -> Decision:
+            def decide(
+                self, request: object, *, abort: Callable[[], bool] | None = None
+            ) -> Decision:
                 del request
                 assert store.admit(dead, ())
                 assert store.admit(revived, ())
@@ -1221,7 +1305,8 @@ def test_death_then_live_during_model_call_cannot_reuse_the_old_decision() -> No
         )
         assert skills.ran == []
         assert result.stop_reason == "PLAYER_DEAD"
-        assert result.steps[0].outcome.details["invalidated_by"] == "PLAYER_DEAD"
+        assert result.steps == ()
+        assert mind.last_model_refusal == "CANCELLED"
         assert mind.attempts == {}
 
     asyncio.run(scenario())
@@ -1241,7 +1326,14 @@ def test_a_terminal_mind_answer_is_rechecked_against_the_current_body(
     skills = TapeSkills(stage, {})
     mind = off_mind()
 
-    def terminal(self: PlayerMind, before: WorldObservationValue | None) -> MindIntent:
+    def terminal(
+        self: PlayerMind,
+        before: WorldObservationValue | None,
+        *,
+        abort: Callable[[], bool] | None = None,
+        latest: Callable[[], WorldObservationValue | None] | None = None,
+    ) -> MindIntent:
+        del abort, latest
         self.observe(before)
         stage.advance()
         if change == "death_then_live":
@@ -1293,7 +1385,9 @@ def test_model_selected_respawn_reobserves_the_new_life_or_stops_without_replay(
         requests: list[DecisionRequest] = []
 
         class Provider:
-            def decide(self, request: DecisionRequest) -> Decision:
+            def decide(
+                self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+            ) -> Decision:
                 requests.append(request)
                 if len(requests) == 1:
                     assert request.feasible_skill_ids == ("respawn",)
@@ -1381,7 +1475,9 @@ def test_respawn_button_wait_obeys_session_lifecycle(interruption: str) -> None:
                     finished.set()
 
         class UnusedProvider:
-            def decide(self, request: DecisionRequest) -> Decision:
+            def decide(
+                self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+            ) -> Decision:
                 raise AssertionError("an interrupted readiness wait must not call the model")
 
         store = WaitingStore(expected_generation=1)
@@ -1439,7 +1535,9 @@ def test_session_ending_prevents_another_model_decision(moment: str, ending: str
     requests: list[DecisionRequest] = []
 
     class Provider:
-        def decide(self, request: DecisionRequest) -> Decision:
+        def decide(
+            self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+        ) -> Decision:
             nonlocal ended
             requests.append(request)
             assert len(requests) == 1, "the ended session must not buy another decision"
@@ -1537,7 +1635,9 @@ def test_model_craft_runs_real_skills_through_workbench_deposit_and_cleanup(
         messages: list[tuple[str, Message]] = []
 
         class Provider:
-            def decide(self, request: DecisionRequest) -> Decision:
+            def decide(
+                self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+            ) -> Decision:
                 requests.append(request)
                 if len(requests) == 1:
                     return Decision(
