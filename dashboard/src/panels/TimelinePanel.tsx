@@ -31,15 +31,15 @@ export function TimelinePanel({ items, isLoading, failure }: TimelinePanelProps)
   const hasFilter = query !== "" || kinds.length > 0 || outcome !== "all";
 
   return (
-    <Panel title="时间线（观察 → 决定 → 意图 → 输入 → 反馈）" note="只检索当前已加载事件，不代表完整历史；缺字段显示未知，不补默认值。" testId="panel-timeline">
+    <Panel title="他做过什么" note="按时间从新到旧。这里只有已经读到的记录，不代表全部历史；没写下的部分不猜。" testId="panel-timeline">
       <div className={styles.toolbar}>
         <label className={styles.searchLabel}>
-          搜索事件
+          搜索
           <input className={styles.search} type="search" value={query}
-            placeholder="原因、技能、事件 ID 或来源…" onChange={(event) => setQuery(event.target.value)} />
+            placeholder="原因、动作或编号…" onChange={(event) => setQuery(event.target.value)} />
         </label>
         <label className={styles.searchLabel}>
-          事件结果
+          结果
           <select className={styles.search} value={outcome}
             onChange={(event) => setOutcome(event.target.value as TimelineOutcome | "all")}>
             <option value="all">全部结果</option>
@@ -51,7 +51,7 @@ export function TimelinePanel({ items, isLoading, failure }: TimelinePanelProps)
         <button className={styles.chip} type="button" disabled={!hasFilter}
           onClick={() => { setQuery(""); setKinds([]); setOutcome("all"); }}>清除筛选</button>
       </div>
-      <div className={styles.filters} role="group" aria-label="事件类型过滤">
+      <div className={styles.filters} role="group" aria-label="按类型筛选">
         {TIMELINE_KIND_ORDER.map((kind) => (
           <button
             key={kind}
@@ -64,10 +64,10 @@ export function TimelinePanel({ items, isLoading, failure }: TimelinePanelProps)
           </button>
         ))}
       </div>
-      {!failure && !isLoading ? <p className={styles.summary} role="status">显示 {shown.length} / {items.length} 条已加载事件</p> : null}
-      {failure ? <p className={styles.empty}>读取失败（{failure.kind}）：不展示任何缓存事件。</p> : null}
-      {isLoading && items.length === 0 ? <p className={styles.empty}>首次读取中…</p> : null}
-      {!failure && !isLoading && shown.length === 0 ? <p className={styles.empty}>当前无匹配事件。</p> : null}
+      {!failure && !isLoading ? <p className={styles.summary} role="status">显示 {shown.length} / {items.length} 条记录</p> : null}
+      {failure ? <p className={styles.empty}>这次没有读到记录，也不拿旧记录顶替。</p> : null}
+      {isLoading && items.length === 0 ? <p className={styles.empty}>正在读取…</p> : null}
+      {!failure && !isLoading && shown.length === 0 ? <p className={styles.empty}>没有符合条件的记录。</p> : null}
       <ul className={styles.list}>
         {shown.map((event) => (
           <li key={event.eventId} className={styles.item}>
@@ -78,11 +78,12 @@ export function TimelinePanel({ items, isLoading, failure }: TimelinePanelProps)
               text={TIMELINE_OUTCOME_LABELS[event.outcome]}
               tone={event.outcome === "applied" ? "ok" : event.outcome === "unknown" ? "muted" : "warn"}
             />
-            <span className={styles.meta}>
-              {optionalNumber(event.monotonicMs, "monotonic ")} · {optionalNumber(event.generation, "gen ")} ·{" "}
-              {optionalNumber(event.sequence, "seq ")} · {event.sourceRef}
-            </span>
             {event.detail ? <span className={styles.detail}>{event.detail}</span> : null}
+            <details className={styles.meta}>
+              <summary>记录编号</summary>
+              {optionalNumber(event.monotonicMs, "运行计时 ")} · {optionalNumber(event.generation, "会话代号 ")} ·{" "}
+              {optionalNumber(event.sequence, "序号 ")} · {event.sourceRef}
+            </details>
           </li>
         ))}
       </ul>

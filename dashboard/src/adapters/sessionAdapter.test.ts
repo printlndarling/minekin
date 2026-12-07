@@ -148,7 +148,7 @@ describe("gateway 会话读取与停止（真实传输 + CSRF 回显）", () => 
     expect(!write.ok && write.failure.kind).toBe("not_configured");
   });
 
-  it("会话 GET 少一个字段即整读判红，不部分填充", async () => {
+  it("会话 GET 少一项即整读判红，不部分填充", async () => {
     const wire = buildMockSession("healthy_run_07", Date.now());
     delete wire.stopAllowed;
     await withFetch((async () => jsonResponse(wire)) as typeof fetch, async () => {

@@ -139,56 +139,56 @@ export function SkillStepPanel({ snapshot }: SkillStepPanelProps) {
     && "value" in group.value.reason ? READING_GUIDANCE[group.value.reason.value] : undefined;
   return (
     <Panel
-      title="技能步读数（逐行来自台账 SkillStepRecorded）"
-      note="台账只在一步结论时落行：这里读的是最近一步的结论，不是正在执行中的那一步；结果只取 Core 由后续世界读数判出的 verdict，不取 Bridge 的 SUCCEEDED。"
+      title="最近一次动作的结果"
+      note="一步做完才记一条：这里看到的是最近这一步的结果，不是正在做的那一步。结果按游戏之后实际发生的事判断。"
       testId="panel-skill-steps"
     >
       {isKnown(group) ? (
         <>
-          <MemberRow label="自主目标" field={group.value.goal} />
-          <CountRow label="最近步序" field={group.value.stepIndex} format={(v) => `第 ${v} 步`} />
-          <MemberRow label="技能" field={group.value.skill} />
-          <MemberRow label="实际结果" field={group.value.result} gloss={(v) => RESULT_LABELS[v] ?? v} />
-          <MemberRow label="结果原因" field={group.value.reason} gloss={(v) => REASON_LABELS[v] ?? v} />
+          <MemberRow label="当时的目标" field={group.value.goal} />
+          <CountRow label="第几步" field={group.value.stepIndex} format={(v) => `第 ${v} 步`} />
+          <MemberRow label="做了什么" field={group.value.skill} />
+          <MemberRow label="结果" field={group.value.result} gloss={(v) => RESULT_LABELS[v] ?? v} />
+          <MemberRow label="原因" field={group.value.reason} gloss={(v) => REASON_LABELS[v] ?? v} />
           <MemberRow
-            label="决策来源"
+            label="谁做的决定"
             field={group.value.decisionSource}
             gloss={(v) => SOURCE_LABELS[v] ?? v}
           />
-          <MemberRow label="决策理由" field={group.value.decisionReason} />
+          <MemberRow label="这么做的理由" field={group.value.decisionReason} />
           <MemberRow
-            label="决策时处境"
+            label="做决定时的身体"
             field={group.value.survivalPhase}
             gloss={(v) => SURVIVAL_PHASE_LABELS[v] ?? v}
           />
           <p className={styles.panelNote} data-testid="skill-step-survival-note">
-            决策时处境是这一步被选中时读到的身体状态，不是动作结束后的状态，也不代表当前身体；当前身体读数在总览页。
+            这是做决定那一刻的身体，不是动作做完后的，也不是现在。现在的身体看首页。
           </p>
           {readingGuidance ? <p className={styles.panelNote} data-testid="skill-step-reading-guidance">
             读数解释：{readingGuidance}
           </p> : null}
           <details>
-          <summary>诊断与记录详情</summary>
-          <MemberRow label="失败归因" field={group.value.attribution} />
-          <MemberRow label="模型拒止" field={group.value.modelRefusal} />
-          <CountRow label="技能步数" field={group.value.stepCount} format={(v) => `${v} 步`} />
-          <MemberRow label="调用花费" field={group.value.modelCost} />
-          <MemberRow label="模型配置状态" field={group.value.modelConfig} />
+          <summary>更多记录</summary>
+          <MemberRow label="没做成的原因" field={group.value.attribution} />
+          <MemberRow label="模型拒绝" field={group.value.modelRefusal} />
+          <CountRow label="做了几步" field={group.value.stepCount} format={(v) => `${v} 步`} />
+          <MemberRow label="模型花费" field={group.value.modelCost} />
+          <MemberRow label="当时的模型设置" field={group.value.modelConfig} />
           <MemberRow label="行为参数" field={group.value.behaviorParameters} />
-          <MemberRow label="人格输入来源" field={group.value.personaContext} />
-          <MemberRow label="历史记忆输入" field={group.value.sessionHistory} />
-          <p className={styles.panelNote}>这两项描述封存运行的心智输入，不证明模型采纳或人格生效；历史阶段不代表当前背包、已松键或目标成功。</p>
+          <MemberRow label="性格从哪来" field={group.value.personaContext} />
+          <MemberRow label="带入了哪些记忆" field={group.value.sessionHistory} />
+          <p className={styles.panelNote}>这两项只说明当时带进了什么，不证明模型用了它，也不证明性格生效。以前的状态不代表现在背包里有什么、按键是否松开或目标是否完成。</p>
           <p className={styles.panelNote} data-testid="skill-step-source-note">
-            决策来源是 Core 记录的原始 token，本面板只加中文注释。local_reflection 表示这一步由本地代码执行：可能是紧迫安全保护（例如挨打时撤离一步）、规则策略（rules）的决策，或旧实现的隐式失败回退；该台账行不携带当时选择的决策模式，历史不能判定——不以今天的保存配置、本次启动读数倒推历史。
+            「谁做的决定」旁边是 Core 当时写的原词，这里只加中文解释。local_reflection 表示这一步由本地代码执行：可能是紧迫的安全反应（例如挨打时退开一步）、规则的决定，或旧版本失败后的回退。那条记录没有写下当时用的是哪种模式，所以不回头猜，也不拿今天的设置去解释以前的事。
           </p>
           </details>
           {refusal === "MODEL_NOT_CONFIGURED" ? (
             <p className={styles.panelNote} data-testid="skill-step-model-guidance">
-              模型未配置：请在「配置 · 模型与目标」页填写模型连接后重试；当前构建按 MODEL_NOT_CONFIGURED 具名停止，不会自动切换到规则策略；历史运行是否如此没有记录，不做推断。
+              模型没有设置：请到「模型设置」页填好连接再试。当前版本会以 MODEL_NOT_CONFIGURED 停下，不会自动改成规则；以前的运行是不是也这样，没有记录，不猜。
             </p>
           ) : null}
           <p className={styles.panelNote} data-testid="skill-step-observed">
-            最近一步落行于 {formatDateTime(group.observedAt)}；本组取自台账行，不按时间判陈旧。
+            最近这一步记于 {formatDateTime(group.observedAt)}。这里只按记录当时的内容显示，不按时间把它判成新或旧。
           </p>
         </>
       ) : (

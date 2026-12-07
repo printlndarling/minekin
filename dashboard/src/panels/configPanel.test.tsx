@@ -40,14 +40,14 @@ describe("模型连接测试", () => {
     const button = await screen.findByTestId("model-test-submit");
     await userEvent.click(button);
     await userEvent.type(screen.getByTestId("config-input-model_name"), "-changed");
-    await userEvent.click(screen.getByRole("button", { name: "放弃修改，读取已存配置" }));
+    await userEvent.click(screen.getByRole("button", { name: "放弃修改，重新读取" }));
     expect(button).toBeDisabled();
     await userEvent.click(button);
     expect(test).toHaveBeenCalledTimes(1);
     await act(async () => finish());
     await waitFor(() => expect(button).toBeEnabled());
     expect(screen.queryByTestId("model-test-result")).toBeNull();
-    expect(screen.getByText(/旧结果不适用于当前设置/)).toBeInTheDocument();
+    expect(screen.getByText(/刚才的结果对不上现在的设置/)).toBeInTheDocument();
     client.clear();
   });
 
@@ -76,7 +76,7 @@ describe("模型连接测试", () => {
     await waitFor(() => expect(button).toBeEnabled());
     expect(screen.queryByTestId("model-test-result")).toBeNull();
     await userEvent.click(button);
-    expect(await screen.findByTestId("model-test-result")).toHaveTextContent("模型连接与决策格式通过");
+    expect(await screen.findByTestId("model-test-result")).toHaveTextContent("模型连接和回答格式都通过");
     expect(test).toHaveBeenCalledTimes(2);
     client.clear();
   });
@@ -98,9 +98,9 @@ describe("模型连接测试", () => {
     const button = await screen.findByTestId("model-test-submit");
     expect(test).not.toHaveBeenCalled();
     await userEvent.click(button);
-    expect(await screen.findByTestId("model-test-result")).toHaveTextContent("模型连接与决策格式通过");
-    expect(screen.getByTestId("model-test-result")).toHaveTextContent("42 ms");
-    expect(screen.getByTestId("model-test-result")).toHaveTextContent("非账单");
+    expect(await screen.findByTestId("model-test-result")).toHaveTextContent("模型连接和回答格式都通过");
+    expect(screen.getByTestId("model-test-result")).toHaveTextContent("42 毫秒");
+    expect(screen.getByTestId("model-test-result")).toHaveTextContent("不是供应商账单");
     expect(test).toHaveBeenCalledTimes(1);
     await userEvent.type(screen.getByTestId("config-input-model_name"), "-changed");
     expect(button).toBeDisabled();
@@ -127,10 +127,10 @@ describe("配置面板：显示已保存的文档", () => {
     expect(document.body).not.toHaveTextContent("mock-csrf-token");
   });
 
-  it("配置读数失败时面板保持挂载并具名报错，不铺一个可用的假表单", async () => {
+  it("这次没有读到设置时面板保持挂载并具名报错，不铺一个可用的假表单", async () => {
     openConfig("read_failed");
     const failure = await screen.findByTestId("config-read-failure");
-    expect(failure).toHaveTextContent("disconnected");
+    expect(failure).toHaveTextContent("这次没有读到设置");
     expect(screen.queryByTestId("config-submit")).toBeNull();
   });
 
@@ -141,7 +141,7 @@ describe("配置面板：显示已保存的文档", () => {
 
     await userEvent.type(screen.getByTestId("config-input-goal_direction"), "先砍树再做镐");
     await userEvent.click(submit);
-    expect(await screen.findByTestId("config-result")).toHaveTextContent("已保存：写入 1 个字段");
+    expect(await screen.findByTestId("config-result")).toHaveTextContent("已保存：写入了 1 项");
     await waitFor(() => expect(screen.queryByTestId("config-unsaved")).not.toBeInTheDocument());
   });
 });
@@ -158,7 +158,7 @@ describe("配置面板：本机先校验，服务器仍是最终裁判", () => {
     expect(screen.getByTestId("config-submit")).toBeEnabled();
     expect(rate).toHaveAccessibleDescription(/不是供应商账单/);
     await userEvent.click(screen.getByTestId("config-submit"));
-    expect(await screen.findByTestId("config-result")).toHaveTextContent("写入 1 个字段");
+    expect(await screen.findByTestId("config-result")).toHaveTextContent("写入了 1 项");
   });
 
   it("非法物品 id 在提交前就被挡住：具名报错且保存按钮禁用", async () => {
@@ -220,7 +220,7 @@ describe("配置面板：本机先校验，服务器仍是最终裁判", () => {
       await userEvent.click(screen.getByTestId("config-submit"));
 
       const refusal = await screen.findByTestId("config-refusal");
-      expect(refusal).toHaveTextContent("write_refused");
+      expect(refusal).toHaveTextContent("保存被拒绝");
       expect(refusal).toHaveTextContent("invalid_config");
       // A refused save changes nothing: the form still reports the document it read.
       expect(screen.getByTestId("config-input-model_name")).toHaveValue("deepseek-chat");
@@ -250,7 +250,7 @@ describe("配置草稿保护", () => {
     await user.clear(name);
     await user.type(name, "local-model");
     expect(screen.getByTestId("config-unsaved")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "放弃修改，读取已存配置" }));
+    await user.click(screen.getByRole("button", { name: "放弃修改，重新读取" }));
     expect(name).toHaveValue("deepseek-chat");
     expect(screen.queryByTestId("config-unsaved")).not.toBeInTheDocument();
   });
@@ -270,10 +270,10 @@ describe("配置草稿保护", () => {
         ...saved, value: { ...saved.value, fields: { ...saved.value.fields, model_name: "external-model" } },
       });
     });
-    await waitFor(() => expect(screen.getByTestId("config-unsaved")).toHaveTextContent("在别处发生变化"));
+    await waitFor(() => expect(screen.getByTestId("config-unsaved")).toHaveTextContent("在别处改过了"));
     expect(name).toHaveValue("my-draft");
     expect(screen.getByTestId("config-submit")).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "放弃修改，读取已存配置" }));
+    await user.click(screen.getByRole("button", { name: "放弃修改，重新读取" }));
     expect(name).toHaveValue("external-model");
     expect(screen.getByTestId("config-submit")).toBeEnabled();
     client.clear();
@@ -301,14 +301,14 @@ describe("决策模式：明确选择，规则不是 LLM 自主", () => {
     expect(within(select).getByRole("option", { name: "rules" })).toBeInTheDocument();
 
     const panel = screen.getByTestId("panel-config");
-    expect(panel).toHaveTextContent("不是 LLM 自主");
-    expect(panel).toHaveTextContent("不会自动切换");
-    expect(panel).toHaveTextContent("off 或缺密钥");
-    expect(panel).toHaveTextContent("安全保护");
+    expect(panel).toHaveTextContent("由本地规则代替模型");
+    expect(panel).toHaveTextContent("不会自动换模式");
+    expect(panel).toHaveTextContent("off 或缺少密钥");
+    expect(panel).toHaveTextContent("紧迫的安全反应");
     // The saved choice is not the running value: the copy says so and states the precedence.
-    expect(panel).toHaveTextContent("保存值");
-    expect(panel).toHaveTextContent("下一次受管启动的输入");
-    expect(panel).toHaveTextContent("优先于保存值");
+    expect(panel).toHaveTextContent("保存的值");
+    expect(panel).toHaveTextContent("会在下次启动时使用");
+    expect(panel).toHaveTextContent("优先于这里保存的值");
   });
 
   it("键盘选择 rules 并保存：请求携带 decision_policy=rules，读回保持该选择", async () => {
@@ -319,7 +319,7 @@ describe("决策模式：明确选择，规则不是 LLM 自主", () => {
     select.focus();
     await userEvent.selectOptions(select, "rules");
     await userEvent.click(screen.getByTestId("config-submit"));
-    expect(await screen.findByTestId("config-result")).toHaveTextContent("已保存：写入 1 个字段");
+    expect(await screen.findByTestId("config-result")).toHaveTextContent("已保存：写入了 1 项");
     const again = await adapter.config();
     expect(again.ok).toBe(true);
     if (again.ok) expect(again.value.fields.decision_policy).toBe("rules");

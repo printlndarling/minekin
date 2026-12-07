@@ -24,14 +24,14 @@ function openIdentity(scenario: MockScenarioId): void {
 }
 
 describe("身份面板：显示已持久化的身份", () => {
-  it("停止场景显示用户名 / 离线 UUID / revision，并逐字给出改名警告，且不泄漏 CSRF 令牌", async () => {
+  it("停止场景显示用户名 / 离线身份编号 / revision，并逐字给出改名警告，且不泄漏 CSRF 令牌", async () => {
     openIdentity("fields_unknown");
     expect(await screen.findByTestId("identity-username")).toHaveTextContent("minekin");
     expect(screen.getByTestId("identity-revision")).toHaveTextContent("1");
     expect(screen.getByTestId("identity-state")).toHaveTextContent("空闲");
     const uuid = (await screen.findByTestId("identity-uuid")).textContent ?? "";
     expect(uuid).toMatch(/[0-9a-f]{8}-/);
-    expect(screen.getByTestId("identity-notice")).toHaveTextContent("离线 UUID");
+    expect(screen.getByTestId("identity-notice")).toHaveTextContent("离线玩家的 UUID");
     expect(screen.getByTestId("identity-notice")).toHaveTextContent("不迁移");
 
     // The token lives in the decoder and the adapter closure, never the rendered model.
@@ -39,10 +39,10 @@ describe("身份面板：显示已持久化的身份", () => {
     expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
   });
 
-  it("身份读数失败时面板保持挂载并具名报错，不铺一个可用的假表单", async () => {
+  it("这次没有读到名字时面板保持挂载并具名报错，不铺一个可用的假表单", async () => {
     openIdentity("read_failed");
     const failure = await screen.findByTestId("identity-read-failure");
-    expect(failure).toHaveTextContent("disconnected");
+    expect(failure).toHaveTextContent("没有读到名字");
     expect(screen.queryByTestId("identity-submit")).toBeNull();
   });
 });
@@ -91,7 +91,7 @@ describe("身份面板：改名只在会话停止且显式确认时可用", () =
     openIdentity("healthy_run_07");
     await screen.findByTestId("identity-username");
     expect(screen.getByTestId("identity-state")).toHaveTextContent("运行中");
-    expect(screen.getByTestId("identity-locked")).toHaveTextContent("只有会话停止时才能改名");
+    expect(screen.getByTestId("identity-locked")).toHaveTextContent("只有会话停下来才能改名");
     expect(screen.getByTestId("identity-submit")).toBeDisabled();
     expect(screen.getByLabelText(/新名字/)).toBeDisabled();
   });
@@ -117,9 +117,8 @@ describe("身份面板：改名只在会话停止且显式确认时可用", () =
     await userEvent.click(submit);
 
     const result = await screen.findByTestId("identity-result");
-    expect(result).toHaveTextContent("已改名为 nova_kin");
-    expect(result).toHaveTextContent("revision 2");
-    expect(result).toHaveTextContent("离线 UUID 已改变");
+    expect(result).toHaveTextContent("名字已改成 nova_kin");
+    expect(result).toHaveTextContent("身份编号也跟着变了");
     // The refetch (not the typed value) drives what the identity block now reports.
     await waitFor(() => expect(screen.getByTestId("identity-username")).toHaveTextContent("nova_kin"));
     expect(screen.getByTestId("identity-revision")).toHaveTextContent("2");
@@ -132,7 +131,7 @@ describe("身份面板：改名只在会话停止且显式确认时可用", () =
     expect(screen.getByTestId("identity-same-name")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByTestId("identity-submit"));
-    expect(await screen.findByTestId("identity-result")).toHaveTextContent("名称未变");
+    expect(await screen.findByTestId("identity-result")).toHaveTextContent("名字没有变");
     expect(screen.getByTestId("identity-revision")).toHaveTextContent("1");
   });
 
@@ -172,7 +171,7 @@ describe("身份面板：改名只在会话停止且显式确认时可用", () =
       await userEvent.click(screen.getByTestId("identity-submit"));
 
       const refusal = await screen.findByTestId("identity-refusal");
-      expect(refusal).toHaveTextContent("write_refused");
+      expect(refusal).toHaveTextContent("改名没有被接受");
       expect(refusal).toHaveTextContent("stale_revision");
       // A refused rename changes nothing: the panel keeps reporting the identity it already had.
       expect(screen.getByTestId("identity-username")).toHaveTextContent("minekin");

@@ -17,8 +17,8 @@ describe("alert investigation", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "严重程度" }), "critical");
     expect(screen.getByText("连接中断")).toBeInTheDocument();
     expect(screen.queryByText("历史提示")).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByRole("combobox", { name: "告警状态" }), "resolved");
-    expect(screen.getByText("当前筛选无匹配告警，不代表没有告警。")).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "状态" }), "resolved");
+    expect(screen.getByText("这个筛选下没有提醒，不代表没有提醒。")).toBeInTheDocument();
     expect(screen.queryByTestId("alerts-empty")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "清除筛选" }));
     expect(screen.getByRole("status")).toHaveTextContent("显示 2 / 2");

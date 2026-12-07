@@ -493,7 +493,7 @@ function parseSkillSteps(raw: unknown, issues: string[]): SkillStepInfo | null {
   // Like `selfState`'s refused `dimension`/`guiOpen`, a response carrying them is a
   // contract mismatch, not something to silently drop.
   if ("action_id" in rec || "lease_id" in rec || "actionId" in rec || "leaseId" in rec) {
-    issues.push("skillSteps.value: 台账内部标识 action_id/lease_id 不得进投影");
+    issues.push("skillSteps.value: 运行记录内部标识 action_id/lease_id 不得进投影");
     return null;
   }
   const goal = decodeField(rec.goal, "skillSteps.goal", issues, parseString);
@@ -2555,9 +2555,10 @@ function parseLastSessionPacket(
     issues.push(`${path}.record: 非 found 状态不得带记录`);
   }
   // The reader only compares worlds for a found record, and it never lets a
-  // profile name stand for a save. The three applicability/reason pairs are the
-  // only ones its own code can produce.
-  if (status === "found" && applicability === "unknown") {
+  // profile name stand for a save. A found record whose current profile is
+  // unnamed has nothing to compare against, so it keeps applicability unknown
+  // together with the reason; every other found record must name the comparison.
+  if (status === "found" && applicability === "unknown" && worldReason !== "current_profile_unnamed") {
     issues.push(`${path}.current_world_applicability: 有记录时必须说明档案比较结果`);
   }
   if (status !== null && status !== "found" && applicability !== null && applicability !== "unknown") {
@@ -2588,7 +2589,7 @@ function parseLastSessionPacket(
     worldReason === null ||
     (status === "found" && record === null) ||
     (status !== "found" && recordRaw !== null) ||
-    (status === "found" && applicability === "unknown") ||
+    (status === "found" && applicability === "unknown" && worldReason !== "current_profile_unnamed") ||
     (status !== "found" && applicability !== "unknown") ||
     (worldReason === "profile_is_not_a_save_key" &&
       (worldIdentity !== "unconfirmed" || applicability !== "same_profile")) ||
@@ -3150,12 +3151,12 @@ export function createGatewayAdapter(options: GatewayAdapterOptions | null): Kin
   const describe = (): AdapterDescriptor => ({
     id: options === null ? "gateway:unconfigured" : `gateway:${options.baseUrl}`,
     kind: "gateway",
-    label: options === null ? "本地 Gateway · 未配置" : `本地 Gateway · ${options.baseUrl}`,
+    label: options === null ? "本地数据服务 · 还没有地址" : "本地数据服务",
     mock: false,
     note:
       options === null
-        ? "请设置本地 Gateway 地址以读取角色状态。"
-        : "读取本地角色的状态、动作与日志。配置、身份修改、模型连接测试及停止会话均在对应页面显式提交。",
+        ? "先在页面地址里写上数据服务的地址，才能读到这个 Kin。"
+        : "读取这个 Kin 的状态、动作和记录；所有设置只在对应页面提交。",
   });
 
   if (options === null) {

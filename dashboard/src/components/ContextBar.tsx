@@ -1,12 +1,11 @@
 import type { AlertsEnvelope, KinSnapshot } from "../domain/model";
 import { fieldValue } from "../domain/model";
-import { KIN_STATE_LABELS, LINK_STATE_LABELS, SIGNAL_STATUS_LABELS } from "../domain/labels";
+import { SIGNAL_STATUS_LABELS } from "../domain/labels";
 import { freshnessOf, isKnown, type Signal } from "../domain/signals";
 import type { IdentityRead } from "../hooks/useIdentityController";
 import type { ReadHealth } from "../hooks/useKinReads";
 import type { SessionProgress } from "../domain/sessionProgress";
 import type { ReadFailure } from "../domain/adapter";
-import { FAILURE_KIND_LABELS } from "../shell/readStatus";
 import { formatNumber } from "../lib/format";
 import styles from "./ContextBar.module.css";
 
@@ -23,7 +22,7 @@ export interface ContextBarProps {
 
 type Tone = "ok" | "warn" | "bad" | "muted";
 
-/** A card answers one of the four questions the back office exists for. */
+/** Four questions that stay on every page: who, where, what now, what is wrong. */
 interface Cell {
   readonly id: string;
   readonly question: string;
@@ -31,13 +30,8 @@ interface Cell {
   readonly tone: Tone;
 }
 
-function gapRead(failure: ReadFailure | null, fallback: string): string {
-  return failure === null ? fallback : `读取失败 · ${FAILURE_KIND_LABELS[failure.kind]}：${failure.message}`;
-}
-
-/** A gap signal says which kind of gap it is and carries Core's own reason. */
-function signalText<T>(signal: Signal<T>, render: (value: T) => string): string {
-  return isKnown(signal) ? render(signal.value) : `${SIGNAL_STATUS_LABELS[signal.status]}（${signal.reason}）`;
+function gapText(signal: Signal<unknown>): string {
+  return SIGNAL_STATUS_LABELS[signal.status];
 }
 
 function fieldText<T>(field: Parameters<typeof fieldValue>[0], render: (value: T) => string, absent: string): string {
@@ -45,96 +39,98 @@ function fieldText<T>(field: Parameters<typeof fieldValue>[0], render: (value: T
   return value === null ? absent : render(value as T);
 }
 
-/**
- * The part that never changes page: who this Kin is, which world it stands in, how far the
- * current attempt got, and what is holding it back.
- *
- * Every line reads an existing real source — the frozen snapshot route, the identity route,
- * and ledger rows already served on the timeline. A card with nothing to show names why,
- * because an empty card would otherwise read as「一切正常」.
- */
 export function ContextBar(props: ContextBarProps) {
   const { snapshot, nowMs, progress, identityRead } = props;
   const identity = identityRead.identity;
 
   const world = isKnown(snapshot.world) ? snapshot.world.value : null;
   const state = isKnown(snapshot.runtimeState) ? snapshot.runtimeState.value : null;
-  const bridgeLink = isKnown(snapshot.bridgeLink) ? snapshot.bridgeLink.value : null;
-  const serverLink = isKnown(snapshot.serverLink) ? snapshot.serverLink.value : null;
   const self = isKnown(snapshot.selfState) ? snapshot.selfState.value : null;
-  const lease = isKnown(snapshot.bridgeHeartbeat) ? fieldValue(snapshot.bridgeHeartbeat.value.inputLeaseHeld) : null;
   const joined = world === null ? null : fieldValue(world.joined);
+  const stale = freshnessOf(snapshot.world, nowMs) === "stale";
 
   const who: Cell = {
     id: "who",
-    question: "它是谁",
+    question: "这是谁",
     tone: identity === null ? "warn" : "ok",
     lines: [
       identity === null
-        ? gapRead(identityRead.failure, identityRead.isLoading ? "身份读取中" : "这一轮没有读到身份")
-        : `${identity.username} · 身份修订 ${identity.identityRevision} · 离线 UUID ${identity.uuidCanonical}`,
-      `Kin ID ${signalText(snapshot.kinId, (v) => v)}`,
+        ? identityRead.isLoading
+          ? "正在读名字"
+          : "还没有读到名字"
+        : identity.username,
+      identity === null ? `Kin 编号 ${signalText(snapshot.kinId, (v) => v)}` : `Kin 编号 ${snapshotKinId(snapshot)}`,
     ],
   };
 
   const where: Cell = {
     id: "where",
-    question: "在哪个世界",
+    question: "他在哪",
     tone: joined === true ? "ok" : joined === false ? "muted" : "warn",
     lines: [
+      joined === true
+        ? `已经在世界里${world === null ? "" : `：${fieldText(world.profileName, (v: string) => v, "世界名字未知")}`}`
+        : joined === false
+          ? "还没进入世界"
+          : world === null
+            ? "不知道在哪个世界"
+            : "还没有读到是否入服",
       world === null
-        ? signalText(snapshot.world, () => "")
-        : `${fieldText(world.profileName, (v: string) => v, "名称未知")} · ${fieldText(world.worldContext, (v: string) => v, "上下文未知")}`,
-      world === null
-        ? ""
-        : `版本 ${fieldText(world.resolvedVersion, (v: string) => v, "未知")} · epoch ${fieldText(world.epoch, (v: number) => String(v), "未知")} · ${joined === true ? "已入服" : "未入服"}`,
-      freshnessOf(snapshot.kinId, nowMs) === "stale" ? "读数已陈旧：按观测时刻解释，不要当作现在。" : "",
+        ? "没有世界信息。"
+        : `Minecraft ${fieldText(world.resolvedVersion, (v: string) => v, "版本未知")}`,
+      stale ? "这些是旧数据，不代表现在。" : "",
     ].filter((line) => line !== ""),
   };
 
   const doing: Cell = {
     id: "doing",
-    question: "正在干什么",
+    question: "正在做什么",
     tone: state === "running" ? "ok" : state === null ? "warn" : "muted",
     lines: [
-      `运行态 ${state === null ? signalText(snapshot.runtimeState, (v: string) => v) : KIN_STATE_LABELS[state]}`,
-      `最远阶段 ${progress.furthest?.label ?? (progress.hasRows ? "窗口内没有阶段行" : "暂无台账行")}`,
-      `链路 Bridge ${bridgeLink === null ? "未知" : LINK_STATE_LABELS[bridgeLink]} · 服务器 ${serverLink === null ? "未知" : LINK_STATE_LABELS[serverLink]}`,
-      `输入租约 ${lease === null ? "未知" : lease ? "持有" : "无"}${self === null ? "" : ` · 生命 ${formatNumber(self.health)} · 饥饿 ${formatNumber(self.food, 0)}`}`,
+      state === "running" ? "正在玩" : state === "idle" ? "没在玩" : "不知道他在不在玩",
+      progress.furthest === null
+        ? progress.hasRows
+          ? "进行到：还没有读到阶段"
+          : "进行到：暂时没有记录"
+        : `进行到：${progress.furthest.label}`,
+      self === null
+        ? "还没有身体状态"
+        : `生命 ${formatNumber(self.health, 0)} · 饱食度 ${formatNumber(self.food, 0)} / 20`,
     ],
   };
 
-  const blockers: string[] = [];
+  const problems: string[] = [];
   if (props.snapshotHealth.failureStreak > 0) {
-    blockers.push(`快照已连续 ${props.snapshotHealth.failureStreak} 次读取未落地。`);
+    problems.push(`页面已经连续 ${props.snapshotHealth.failureStreak} 次没有读到数据，正在重试。`);
   }
   if (progress.terminal !== null) {
-    blockers.push(`会话收尾：${progress.terminal.label}${progress.terminal.detail === null ? "" : ` · ${progress.terminal.detail}`}`);
+    problems.push(
+      `上一次会话：${progress.terminal.label}${progress.terminal.failed ? "（没有正常结束）" : "（正常结束）"}${progress.terminal.detail === null ? "" : ` · ${progress.terminal.detail}`}`,
+    );
   }
   if (progress.refused > 0) {
-    blockers.push(`输入被拒 ${progress.refused} 次：${progress.refusalReasons.join("、")}`);
+    problems.push(`有 ${progress.refused} 次操作被游戏拒绝。`);
   }
   if (!progress.pinned && progress.hasRows) {
-    blockers.push("窗口锚不到本次会话：阶段行可能来自不同 attempt。");
+    problems.push("这些记录可能来自不止一次会话，不能当成同一次。");
   }
   if (props.timelineFailure !== null) {
-    blockers.push(gapRead(props.timelineFailure, "时间线读取失败"));
+    problems.push("经历记录这次没有读到。");
   }
   if (props.alertsFailure !== null) {
-    blockers.push(gapRead(props.alertsFailure, "告警读取失败"));
+    problems.push("提醒列表这次没有读到。");
   } else if (props.alertsEnvelope !== null && props.alertsEnvelope.status !== "known") {
-    blockers.push(`告警面无源可读：${props.alertsEnvelope.reason}`);
+    problems.push("没有可以判断“有没有问题”的来源。");
   } else if (props.alertsEnvelope !== null) {
     const active = props.alertsEnvelope.alerts.filter((alert) => alert.state === "active");
-    if (active.length > 0) blockers.push(`活动告警 ${active.length} 条：${active.map((alert) => alert.title).join("、")}`);
+    if (active.length > 0) problems.push(`有 ${active.length} 条需要注意：${active.map((alert) => alert.title).join("、")}`);
   }
 
   const why: Cell = {
     id: "why",
-    question: "为什么没运行 / 没完成",
-    tone: blockers.length === 0 ? "ok" : progress.terminal?.failed === true ? "bad" : "warn",
-    // 三条读路同时失败时它们的具名原因逐字相同；重复列出会把一格阻断挤成噪声。
-    lines: blockers.length === 0 ? ["当前读数里没有可见的阻断。"] : [...new Set(blockers)],
+    question: "有什么问题",
+    tone: problems.length === 0 ? "ok" : progress.terminal?.failed === true ? "bad" : "warn",
+    lines: problems.length === 0 ? ["现在没有看到问题。"] : [...new Set(problems)],
   };
 
   return (
@@ -151,4 +147,12 @@ export function ContextBar(props: ContextBarProps) {
       ))}
     </div>
   );
+}
+
+function signalText<T>(signal: Signal<T>, render: (value: T) => string): string {
+  return isKnown(signal) ? render(signal.value) : gapText(signal);
+}
+
+function snapshotKinId(snapshot: KinSnapshot): string {
+  return isKnown(snapshot.kinId) ? snapshot.kinId.value : "未读到";
 }

@@ -180,7 +180,7 @@ describe("gateway 配置读取与保存（真实传输 + CSRF 回显）", () => 
     expect(!write.ok && write.failure.kind).toBe("not_configured");
   });
 
-  it("配置 GET 少一个字段即整读判红，不部分填充", async () => {
+  it("配置 GET 少一项即整读判红，不部分填充", async () => {
     const wire = buildMockConfig("healthy_run_07", Date.now());
     delete wire.providers;
     await withFetch((async () => jsonResponse(wire)) as typeof fetch, async () => {

@@ -23,6 +23,11 @@ import { SessionProgressPanel } from "./panels/SessionProgressPanel";
 import { SkillStepPanel } from "./panels/SkillStepPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
 import { ContextBar } from "./components/ContextBar";
+import { HomeSummary, RecentEvents } from "./panels/HomePanels";
+import { LiveViewPanel } from "./panels/LiveViewPanel";
+import { skillSentence } from "./domain/plainLanguage";
+import { fieldValue } from "./domain/model";
+import { isKnown } from "./domain/signals";
 import { NAV_GROUPS, pageLabel, type PageId } from "./shell/navigation";
 import { useHashRoute } from "./shell/useHashRoute";
 import { IDENTITY_ENDPOINTS, READ_ENDPOINTS, CONFIG_ENDPOINTS, SESSION_ENDPOINTS, GOAL_ENDPOINTS, RECIPE_ENDPOINTS, MEMORY_ENDPOINTS } from "./adapters/gatewayAdapter";
@@ -38,7 +43,7 @@ import styles from "./App.module.css";
 export type { PageId } from "./shell/navigation";
 
 export const READ_ONLY_STATEMENT =
-  "运行控制台：查看角色状态与动作，管理模型、目标和身份，并停止当前会话。密钥由本机进程环境提供。";
+  "看看这个 Kin 现在在 Minecraft 里做什么。状态和画面都来自真正运行的会话，不会用示例数据补空。";
 
 export function App({
   config,
@@ -83,6 +88,18 @@ function Dashboard({
   const recipeRead = useRecipeCoverageRead(adapter);
   const memoryRead = useMemoryRead(adapter);
   const sessionProgress = useMemo(() => deriveSessionProgress(timelineRead.items), [timelineRead.items]);
+  const kinName =
+    identityRead.identity?.username ??
+    (isKnown(snapshotRead.snapshot.kinId) ? snapshotRead.snapshot.kinId.value : "这个 Kin");
+  const worldSignal = snapshotRead.snapshot.world;
+  const worldName = (() => {
+    if (!isKnown(worldSignal) || fieldValue(worldSignal.value.joined) !== true) return undefined;
+    const name = fieldValue(worldSignal.value.profileName);
+    return name === null || name === "" ? undefined : name;
+  })();
+  const skillGroup = snapshotRead.snapshot.skillSteps;
+  const activity = isKnown(skillGroup) ? fieldValue(skillGroup.value.skill) : null;
+  const activityText = activity === null ? undefined : skillSentence(activity);
 
   const snapshotStatus = readStatusOf(
     { isLoading: snapshotRead.isLoading, failure: snapshotRead.failure },
@@ -129,12 +146,9 @@ function Dashboard({
       }}>跳到当前面板</a>
       <header className={styles.header}>
         <div>
-          <h1 className={styles.title}>Minekin Kin 控制台</h1>
+          <h1 className={styles.title}>MineKin</h1>
           <p className={styles.subtitle}>{READ_ONLY_STATEMENT}</p>
         </div>
-        <p className={styles.schema} data-testid="schema-version">
-          read model <code>{snapshotRead.snapshot.schemaVersion || "未定"}</code>
-        </p>
       </header>
 
       <DataSourceBanner
@@ -186,14 +200,28 @@ function Dashboard({
         <main ref={mainRef} id="dashboard-content" tabIndex={-1} className={styles.main} data-testid={`page-${page}`} aria-label={pageLabel(page)}>
           {page === "overview" ? (
             <>
-              <OverviewPanel snapshot={snapshotRead.snapshot} nowMs={nowMs} />
-              <SessionProgressPanel
-                progress={sessionProgress}
-                nowMs={nowMs}
+              <LiveViewPanel kinName={kinName} worldName={worldName} activity={activityText} />
+              <HomeSummary snapshot={snapshotRead.snapshot} progress={sessionProgress} nowMs={nowMs} />
+              <RecentEvents
+                items={timelineRead.items}
                 isLoading={timelineRead.isLoading}
                 failure={timelineRead.failure}
+                nowMs={nowMs}
               />
-              <SkillStepPanel snapshot={snapshotRead.snapshot} />
+              <details className={styles.technical}>
+                <summary>技术详情</summary>
+                <p className={styles.schema} data-testid="schema-version">
+                  数据格式 <code>{snapshotRead.snapshot.schemaVersion || "未定"}</code>
+                </p>
+                <OverviewPanel snapshot={snapshotRead.snapshot} nowMs={nowMs} />
+                <SessionProgressPanel
+                  progress={sessionProgress}
+                  nowMs={nowMs}
+                  isLoading={timelineRead.isLoading}
+                  failure={timelineRead.failure}
+                />
+                <SkillStepPanel snapshot={snapshotRead.snapshot} />
+              </details>
             </>
           ) : null}
           {page === "mind" ? (
@@ -224,16 +252,16 @@ function Dashboard({
               config={resolved}
               schemaVersion={snapshotRead.snapshot.schemaVersion}
               rows={[
-                { label: "快照读数", path: READ_ENDPOINTS.snapshot, status: snapshotStatus },
-                { label: "事件时间线", path: READ_ENDPOINTS.timeline, status: timelineStatus },
-                { label: "告警信封", path: READ_ENDPOINTS.alerts, status: alertsStatus },
-                { label: "配置读数", path: CONFIG_ENDPOINTS.config, status: configStatus },
+                { label: "当前状态", path: READ_ENDPOINTS.snapshot, status: snapshotStatus },
+                { label: "经历记录", path: READ_ENDPOINTS.timeline, status: timelineStatus },
+                { label: "提醒", path: READ_ENDPOINTS.alerts, status: alertsStatus },
+                { label: "模型设置", path: CONFIG_ENDPOINTS.config, status: configStatus },
                 { label: "服务器设置", path: "/api/v1/dashboard/server", status: statusFor.server },
-                { label: "身份读数", path: IDENTITY_ENDPOINTS.identity, status: identityStatus },
-                { label: "会话读数", path: SESSION_ENDPOINTS.session, status: sessionStatus },
-                { label: "目标读数", path: GOAL_ENDPOINTS.goal, status: goalStatus },
-                { label: "配方覆盖读数", path: RECIPE_ENDPOINTS.recipe, status: recipeStatus },
-                { label: "记忆读数", path: MEMORY_ENDPOINTS.memory, status: memoryStatus },
+                { label: "角色", path: IDENTITY_ENDPOINTS.identity, status: identityStatus },
+                { label: "会话状态", path: SESSION_ENDPOINTS.session, status: sessionStatus },
+                { label: "目标", path: GOAL_ENDPOINTS.goal, status: goalStatus },
+                { label: "配方名单", path: RECIPE_ENDPOINTS.recipe, status: recipeStatus },
+                { label: "记忆", path: MEMORY_ENDPOINTS.memory, status: memoryStatus },
               ]}
             />
           ) : null}
@@ -241,10 +269,8 @@ function Dashboard({
       </div>
 
       <footer className={styles.footer}>
-        <p>
-          在配置页保存模型与目标、测试连接，在身份页修改角色名称。状态与日志来自本地 Gateway。
-        </p>
-        <p>尚未接入的能力和对应原因可在「数据源与缺口」页查看。</p>
+        <p>状态每 5 秒自动刷新。模型、服务器和角色的设置只在对应页面提交。</p>
+        <p>每个数据来源当前是否能读、缺什么，在「技术详情」里逐条列出。</p>
       </footer>
     </div>
   );

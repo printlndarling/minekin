@@ -7,10 +7,10 @@ import { readingIsStale } from "../lib/format";
 import styles from "./recipe.module.css";
 
 const SOURCE_NOTE =
-  "合成知识来自 Core 精选目录的版本化读数（`gateway/recipe_read.py`）：这一页只把目录自己声明的覆盖边界投影出来，不写入、不改动，也不显示任何执行进度。目录覆盖有限、且 `universal` 恒为 false——它不是通用合成源，目录之外的产物在任务页会以具名边界另行说明。";
+  "这份名单随游戏版本保存，只收了一部分配方，不是游戏里所有能做的物品。这里只显示名单写明的范围，不写入，也不代表他已经做过这些合成。";
 
 function provenanceLabel(row: RecipeRow): string {
-  return row.provenance === "live_confirmed" ? "已在受控服务器看过" : "精选自游戏数据·未看过";
+  return row.provenance === "live_confirmed" ? "在真实运行里见过" : "来自游戏数据，还没在运行里见过";
 }
 
 /**
@@ -41,19 +41,19 @@ export function RecipeCoveragePanel({
 
   return (
     <Panel
-      title="配方知识 · 覆盖边界"
-      note="这一页是纯读：它显示当前版本精选目录覆盖到哪些合成、各自形状与来源，不提交、不控制会话、也不注入游戏输入。目录明确声明自己不是通用合成源。"
+      title="会做的配方"
+      note="这里列出名单里有哪些合成、要什么材料、合成格多大。名单不完整，也不代表他现在有这些材料。"
       testId="panel-recipe"
     >
       {isLoading && coverage === null ? (
         <p className={styles.state} data-testid="recipe-loading">
-          正在读取配方覆盖…
+          正在读取配方…
         </p>
       ) : null}
 
       {failure !== null && coverage === null ? (
         <p className={styles.readFailure} data-testid="recipe-read-failure">
-          配方覆盖读数失败（{failure.kind}）：{failure.message}
+          这次没有读到配方：{failure.message}
         </p>
       ) : null}
 
@@ -61,23 +61,23 @@ export function RecipeCoveragePanel({
         <>
           <p className={styles.freshness} data-testid="recipe-freshness">
             {readingIsStale(coverage.observedAt, coverage.staleAfterMs, nowMs)
-              ? "读数已陈旧：以最新一次成功读取为准。"
-              : `读数新鲜（观测于 ${coverage.observedAt}）。`}
+              ? "这是上次读到的名单，之后没有更新。"
+              : `读到于 ${coverage.observedAt}。`}
           </p>
 
           <div className={styles.boundary} data-testid="recipe-boundary">
             <p className={styles.boundaryHead}>
-              版本 <code>{coverage.gameVersion}</code> · 覆盖 <code>{coverage.covered.length}</code> 个产物 ·
-              当前可展开网格 {coverage.playerGridSide}×{coverage.playerGridSide}
+              游戏版本 <code>{coverage.gameVersion}</code> · 名单里有 <code>{coverage.covered.length}</code> 个产物 ·
+              现在能摆 {coverage.playerGridSide}×{coverage.playerGridSide} 的合成格
             </p>
             <p className={styles.boundaryNote} data-testid="recipe-universal-false">
-              通用合成源：{coverage.universal === false ? "否" : "是"}。{SOURCE_NOTE}
+              {SOURCE_NOTE}
             </p>
           </div>
 
           <dl className={styles.split}>
             <div className={styles.splitGroup} data-testid="recipe-live">
-              <dt>已看过（live_confirmed）</dt>
+              <dt>在真实运行里见过</dt>
               <dd>
                 {coverage.liveConfirmed.length === 0
                   ? "（无）"
@@ -89,7 +89,7 @@ export function RecipeCoveragePanel({
               </dd>
             </div>
             <div className={styles.splitGroup} data-testid="recipe-curated">
-              <dt>仅精选未看过（curated_unwatched）</dt>
+              <dt>只在名单里，还没见过</dt>
               <dd>
                 {coverage.curatedUnwatched.length === 0
                   ? "（无）"
@@ -103,19 +103,19 @@ export function RecipeCoveragePanel({
           </dl>
 
           <div>
-            <label htmlFor="recipe-search">搜索产物、配方 ID 或材料</label>
+            <label htmlFor="recipe-search">搜索物品或材料</label>
             <input id="recipe-search" type="search" value={search}
               onChange={(event) => setSearch(event.target.value)} placeholder="例如 oak_log planks" />
             <button type="button" disabled={search.length === 0} onClick={() => setSearch("")}>清空搜索</button>
-            <p role="status">显示 {recipes.length} / {coverage.recipes.length} 条目录配方，不代表本次合成结果。</p>
+            <p role="status">显示 {recipes.length} / {coverage.recipes.length} 个配方。这里只是名单，不代表这次合成过。</p>
           </div>
 
           {coverage.recipes.length === 0 ? (
             <p className={styles.empty} data-testid="recipe-empty">
-              目录当前没有可列出的配方行。
+名单里现在没有可列出的配方。
             </p>
           ) : recipes.length === 0 ? (
-            <p className={styles.empty}>没有匹配的目录配方；这不代表游戏中不存在该配方。</p>
+            <p className={styles.empty}>名单里没有符合条件的配方；这不代表游戏里做不出这个物品。</p>
           ) : (
             <ul className={styles.rows}>
               {recipes.map((row) => (
@@ -132,12 +132,12 @@ export function RecipeCoveragePanel({
                     </span>
                   </p>
                   <p className={styles.rowProvenance} data-testid={`recipe-provenance-${row.productId}`}>
-                    来源：{provenanceLabel(row)}（{row.provenance}）
+                    来源：{provenanceLabel(row)}
                   </p>
                   {row.fitsPlayerGrid ? null : (
                     <p className={styles.gridBoundary} data-testid={`recipe-grid-boundary-${row.productId}`}>
-                      该形状 {row.gridWidth}×{row.gridHeight} 超出当前可展开的 {coverage.playerGridSide}×
-                      {coverage.playerGridSide} 网格，需要先能放置或打开工作台——这是执行能力的已知边界（CRAFT_GRID_TOO_SMALL）。
+                      这个形状是 {row.gridWidth}×{row.gridHeight}，比现在能摆的 {coverage.playerGridSide}×
+                      {coverage.playerGridSide} 大，需要先能放下或打开工作台。
                     </p>
                   )}
                   <ul className={styles.materials}>
@@ -154,7 +154,7 @@ export function RecipeCoveragePanel({
           )}
 
           <p className={styles.caveat}>
-            每行列出的是单次合成的形状、产出与配料，是目录知识而非任何执行确认；「已看过 / 仅精选未看过」区分的是这个构建是否在某次真实运行里见证过该合成，二者都不代表此刻背包里有什么。
+            每行是一次合成要摆的形状、产出和材料。名单里的内容不代表已经做过，也不代表现在背包里有什么；「在真实运行里见过」只是说以前有一次运行确认过这个配方。
           </p>
         </>
       )}

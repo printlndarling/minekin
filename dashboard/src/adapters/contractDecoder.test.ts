@@ -266,7 +266,7 @@ describe("skillSteps 组：缺组的旧字节、带组的新字节与成员判�
     modelConfig: wireGapField(
       "not_wired",
       "模型配置状态（model_enabled 与所配置的 provider）与花费同处：只在 run document 的 mind 段里记录，" +
-        "台账行不携带，本投影只读台账与已封 bundle 的清单。",
+        "运行记录行不携带，本投影只读运行记录与已封 bundle 的清单。",
     ),
   };
 
@@ -305,7 +305,7 @@ describe("skillSteps 组：缺组的旧字节、带组的新字节与成员判�
 
   it("脚本运行：goal 是 unavailable 具名缺口，拒止标注「不经过模型」，不冒充空值", () => {
     const scripted = { ...FAILED_STEP };
-    scripted.goal = wireGapField("unavailable", "这是一次 --skill-plan 脚本运行：操作者写下的序列按构造没有自主目标，Core 把 goal 记为空串。");
+    scripted.goal = wireGapField("unavailable", "这是一次 --skill-plan 脚本运行：操作者写下的序列按构造没有当时的目标，Core 把 goal 记为空串。");
     scripted.decisionSource = wireFilled("OPERATOR_PLAN");
     scripted.modelRefusal = wireGapField("unavailable", "这一步的决策来源不经过模型（DECISION_FROM_LOCAL 或 OPERATOR_PLAN）：拒止概念不适用。");
     const decoded = decodeSnapshotPayload(withSkillSteps(realWire(), scripted), "gateway");
@@ -328,7 +328,7 @@ describe("skillSteps 组：缺组的旧字节、带组的新字节与成员判�
     ((reasonless.skillSteps as Record<string, unknown>).value as Record<string, unknown>).modelCost = { gap: { status: "not_wired", reason: "" } };
     expect(decodeSnapshotPayload(reasonless, "gateway").ok).toBe(false);
 
-    // §4 的恒规：action_id 属于台账内部标识，绝不允许出现在投影里——出现即契约不匹配。
+    // §4 的恒规：action_id 属于运行记录内部标识，绝不允许出现在投影里——出现即契约不匹配。
     const withActionId = { ...FAILED_STEP, action_id: wireFilled("act-1") };
     const canary = decodeSnapshotPayload(withSkillSteps(realWire(), withActionId), "gateway");
     expect(canary.ok).toBe(false);

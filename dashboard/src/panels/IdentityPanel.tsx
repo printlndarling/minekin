@@ -46,19 +46,19 @@ export function IdentityPanel({ adapter, nowMs }: { readonly adapter: KinReadAda
 
   return (
     <><Panel
-      title="身份 · 游戏 ID"
-      note="修改角色名会改变离线身份。请先停止会话，再确认保存。"
+      title="角色"
+      note="这是他在游戏里的名字。改名会换一个身份；请先停掉会话，再确认改名。"
       testId="panel-identity"
     >
       {controller.isLoading && identity === null ? (
         <p className={styles.state} data-testid="identity-loading">
-          正在读取身份…
+          正在读取名字…
         </p>
       ) : null}
 
       {controller.failure !== null && identity === null ? (
         <p className={styles.readFailure} data-testid="identity-read-failure">
-          身份读数失败（{controller.failure.kind}）：{controller.failure.message}
+          这次没有读到名字：{controller.failure.message}
         </p>
       ) : null}
 
@@ -76,13 +76,13 @@ export function IdentityPanel({ adapter, nowMs }: { readonly adapter: KinReadAda
               </dd>
             </div>
             <div className={styles.field}>
-              <dt className={styles.label}>离线 UUID</dt>
+              <dt className={styles.label}>离线身份编号</dt>
               <dd className={styles.mono} data-testid="identity-uuid">
                 {identity.uuidCanonical}
               </dd>
             </div>
             <div className={styles.field}>
-              <dt className={styles.label}>身份 revision</dt>
+              <dt className={styles.label}>名字版本</dt>
               <dd className={styles.value} data-testid="identity-revision">
                 {identity.identityRevision}
               </dd>
@@ -97,8 +97,8 @@ export function IdentityPanel({ adapter, nowMs }: { readonly adapter: KinReadAda
 
           <p className={styles.freshness} data-testid="identity-freshness">
             {identityIsStale(identity, nowMs)
-              ? "读数已陈旧：改名以最新一次成功读取为准。"
-              : `读数新鲜（观测于 ${identity.observedAt}）。`}
+              ? "这是上次读到的名字，之后可能改过。改名之前请重新读取。"
+              : `读到于 ${identity.observedAt}。`}
           </p>
 
           <p className={styles.notice} data-testid="identity-notice">
@@ -144,7 +144,7 @@ export function IdentityPanel({ adapter, nowMs }: { readonly adapter: KinReadAda
                   if (outcome !== null) controller.clearOutcome();
                 }}
               />
-              <span>我已确认：改名会解析出新的离线 UUID，已有角色数据不会自动迁移。</span>
+              <span>我明白：改名会得到一个全新的身份编号，游戏里已有的物品和进度不会跟过来。</span>
             </label>
 
             <button
@@ -158,7 +158,7 @@ export function IdentityPanel({ adapter, nowMs }: { readonly adapter: KinReadAda
 
             {!identity.renameAllowed ? (
               <p className={styles.caption} data-testid="identity-locked">
-                只有会话停止时才能改名（当前状态：{KIN_STATE_LABELS[identity.state]}）。
+                只有会话停下来才能改名（现在：{KIN_STATE_LABELS[identity.state]}）。
               </p>
             ) : null}
           </form>
@@ -166,16 +166,14 @@ export function IdentityPanel({ adapter, nowMs }: { readonly adapter: KinReadAda
           {outcome?.ok && outcome.result !== null ? (
             <p className={styles.result} data-testid="identity-result">
               {outcome.result.status === "renamed"
-                ? `已改名为 ${outcome.result.after.username} · revision ${outcome.result.after.identityRevision}${
-                    outcome.result.uuidChanged ? " · 离线 UUID 已改变" : ""
-                  }`
-                : "名称未变：身份与 revision 保持原样。"}
+                ? `名字已改成 ${outcome.result.after.username}${outcome.result.uuidChanged ? "，身份编号也跟着变了" : ""}。`
+                : "名字没有变，身份也没有变。"}
             </p>
           ) : null}
 
           {outcome !== null && !outcome.ok && outcome.failure !== null ? (
             <p className={styles.refusal} data-testid="identity-refusal">
-              改名被拒绝（{outcome.failure.kind}）：{outcome.failure.message}
+              改名没有被接受：{outcome.failure.message}
             </p>
           ) : null}
         </>

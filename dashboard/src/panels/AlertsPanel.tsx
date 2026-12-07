@@ -43,7 +43,7 @@ export function AlertsPanel({ envelope, isLoading, failure }: AlertsPanelProps) 
   const shown = readable ? items.filter((item) =>
     (severity === "all" || item.severity === severity) && (state === "all" || item.state === state)) : [];
   return (
-    <Panel title="告警与健康摘要" note="告警只呈现，不在此确认或消除；确认动作属于未来的管理写接口。" testId="panel-alerts">
+    <Panel title="需要留意的事" note="这里只列出需要人看一眼的问题。没有提醒时会明确说没有；读不到提醒来源时也会说读不到。" testId="panel-alerts">
       {readable && items.length > 0 ? <>
         <div className={styles.filters}>
           <label>严重程度
@@ -52,7 +52,7 @@ export function AlertsPanel({ envelope, isLoading, failure }: AlertsPanelProps) 
               {Object.entries(ALERT_SEVERITY_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
-          <label>告警状态
+          <label>状态
             <select value={state} onChange={(event) => setState(event.target.value as Alert["state"] | "all")}>
               <option value="all">全部状态</option>
               {Object.entries(ALERT_STATE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -61,24 +61,24 @@ export function AlertsPanel({ envelope, isLoading, failure }: AlertsPanelProps) 
           <button type="button" disabled={severity === "all" && state === "all"}
             onClick={() => { setSeverity("all"); setState("all"); }}>清除筛选</button>
         </div>
-        <p className={styles.empty} role="status">显示 {shown.length} / {items.length} 条已加载告警</p>
-        {shown.length === 0 ? <p className={styles.empty}>当前筛选无匹配告警，不代表没有告警。</p> : null}
+        <p className={styles.empty} role="status">显示 {shown.length} / {items.length} 条提醒</p>
+        {shown.length === 0 ? <p className={styles.empty}>这个筛选下没有提醒，不代表没有提醒。</p> : null}
       </> : null}
-      {failure ? <p className={styles.empty}>读取失败（{failure.kind}）：不展示任何缓存告警。</p> : null}
-      {isLoading ? <p className={styles.empty}>首次读取中…</p> : null}
+      {failure ? <p className={styles.empty}>这次没有读到提醒，也不拿旧列表顶替。</p> : null}
+      {isLoading ? <p className={styles.empty}>正在读取…</p> : null}
       {!failure && !isLoading && envelope === null ? (
         <p className={styles.empty} data-testid="alerts-no-source">
-          无告警源：尚未读到告警信封。
+          还没有收到提醒数据。
         </p>
       ) : null}
       {!failure && !isLoading && envelope !== null && hasSource && items.length === 0 ? (
         <p className={styles.empty} data-testid="alerts-empty">
-          没有告警：告警源已读到，当前清单为空。
+          现在没有提醒。
         </p>
       ) : null}
       {!failure && !isLoading && envelope !== null && !hasSource ? (
         <p className={styles.noSource} data-testid="alerts-no-source">
-          无告警源（{SIGNAL_STATUS_LABELS[envelope.status]}）：{envelope.reason}
+          读不到提醒来源（{SIGNAL_STATUS_LABELS[envelope.status]}）：{envelope.reason}
         </p>
       ) : null}
       <ul className={styles.list}>

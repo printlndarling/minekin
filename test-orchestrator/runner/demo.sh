@@ -172,6 +172,33 @@ if [ -n "${GOAL_QUANTITY}" ]; then
     fi
 fi
 PROBE_SECONDS="${MINEKIN_DEMO_PROBE_SECONDS:-1}"
+# The live picture shown in the dashboard. On by default for this demo: the point of
+# the entry is to watch a Kin, and a run that is not watched costs an encoder this
+# machine can afford. `0` turns the capture off; the port is the same number on the
+# host and in the container because `run.sh` publishes it loopback-to-loopback.
+LIVE_VIEW="${MINEKIN_DEMO_LIVE_VIEW:-1}"
+LIVE_PORT="${MINEKIN_DEMO_LIVE_PORT:-8790}"
+case "${LIVE_VIEW}" in
+    "" | 0 | false)
+        LIVE_VIEW=0
+        LIVE_PORT=""
+        ;;
+    *)
+        case "${LIVE_PORT}" in
+            '' | *[!0-9]*)
+                printf 'demo: MINEKIN_DEMO_LIVE_PORT must be a whole port number, got %q.\n' \
+                    "${LIVE_PORT}" >&2
+                exit 2
+                ;;
+        esac
+        if [ "${LIVE_PORT}" -lt 1 ] || [ "${LIVE_PORT}" -gt 65535 ]; then
+            printf 'demo: MINEKIN_DEMO_LIVE_PORT must be between 1 and 65535, got %s.\n' \
+                "${LIVE_PORT}" >&2
+            exit 2
+        fi
+        LIVE_VIEW=1
+        ;;
+esac
 DEMO_CASE="${MINEKIN_DEMO_CASE:-}"
 KILL_PLAYER="${MINEKIN_DEMO_KILL:-}"
 KILL_AFTER_SECONDS="${MINEKIN_DEMO_KILL_AFTER_SECONDS:-30}"
@@ -529,6 +556,9 @@ env "${death_env[@]}" \
     MINEKIN_DOMAIN_PROBE_SECONDS="${PROBE_SECONDS}" \
     MINEKIN_DOMAIN_SECONDS="${SECONDS_LIMIT}" \
     MINEKIN_DOMAIN_CASE="${DEMO_CASE}" \
+    MINEKIN_DOMAIN_LIVE_VIEW="${LIVE_VIEW}" \
+    MINEKIN_DOMAIN_LIVE_VIEW_PORT="${LIVE_PORT}" \
+    MINEKIN_RUNNER_LIVE_PORT="${LIVE_PORT}" \
     bash "${HERE}/run.sh" domain "${session_args[@]}"
 
 # `session start` ends non-zero on its own terms: the harness stopped the client,

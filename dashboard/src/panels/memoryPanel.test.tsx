@@ -25,7 +25,7 @@ function openMemory(scenario: DashboardConfig["scenario"]): void {
 }
 
 describe("记忆面板：承诺与人物结论都是历史记录", () => {
-  it("列出未完成承诺与人物结论，并写明它们不是当前事实或许可", async () => {
+  it("列出未完成承诺与人物结论，并写明它们不代表现在，也不能当成允许他做什么", async () => {
     openMemory("healthy_run_07");
     const panel = await screen.findByTestId("panel-memory");
 
@@ -42,7 +42,7 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     expect(spots).toHaveTextContent("去过的地点");
     expect(spots).toHaveTextContent("(3, 64, -2)");
     expect(spots).toHaveTextContent("break_seen_block");
-    expect(spots).toHaveTextContent("不是 Kin 当前的位置");
+    expect(spots).toHaveTextContent("不是他现在的位置");
     expect(spots).toHaveTextContent("不能说明是同一个存档");
 
     const goalHistory = screen.getByTestId("memory-goal-history");
@@ -50,19 +50,19 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     expect(goalHistory).toHaveTextContent("minecraft:wooden_pickaxe");
     expect(goalHistory).toHaveTextContent("保存设置里的目标产物");
     expect(goalHistory).toHaveTextContent("craft_take_result");
-    expect(goalHistory).toHaveTextContent("不是当前世界");
-    expect(goalHistory).toHaveTextContent("不是动作许可");
+    expect(goalHistory).toHaveTextContent("不代表现在的世界");
+    expect(goalHistory).toHaveTextContent("不表示他可以照着继续做");
     expect(goalHistory).toHaveTextContent("决策时处境：饥饿（hungry）");
-    expect(goalHistory).toHaveTextContent("不是现在的身体");
+    expect(goalHistory).toHaveTextContent("是当时读到的，不是现在");
 
     const lastSession = screen.getByTestId("memory-last-session");
     expect(lastSession).toHaveTextContent("上次会话");
     expect(lastSession).toHaveTextContent("STOPPED");
     expect(lastSession).toHaveTextContent("释放");
     expect(lastSession).toHaveTextContent("不能说明是同一个存档");
-    expect(lastSession).toHaveTextContent("不是当前会话状态");
+    expect(lastSession).toHaveTextContent("不代表现在的会话状态");
 
-    expect(screen.getByTestId("memory-freshness")).toHaveTextContent("历史");
+    expect(screen.getByTestId("memory-freshness")).toHaveTextContent("以前发生的事不代表现在");
 
     // 这一页没有任何写入控件：导航在面板之外，内存行只由 Core 的判定点写入。
     expect(within(panel).queryAllByRole("button")).toEqual([]);
@@ -135,7 +135,7 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
     }
   });
 
-  it("空账本说成「还没有可读的记录」，不冒充 Kin 不记得任何人", async () => {
+  it("空运行记录说成「还没有可读的记录」，不冒充 Kin 不记得任何人", async () => {
     const original = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -183,8 +183,8 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
       );
       expect(await screen.findByTestId("memory-commitments-empty")).toHaveTextContent("还没有可读的承诺记录");
       expect(screen.getByTestId("memory-beliefs-empty")).toHaveTextContent("还没有可读的人物结论");
-      // 空不证明心里空：面板同时说明这是账本读数。
-      expect(screen.getByTestId("memory-commitments-empty")).toHaveTextContent("历史");
+      // 空不证明心里空：面板同时说明这是运行记录读数。
+      expect(screen.getByTestId("memory-commitments-empty")).toHaveTextContent("这是以前的记录");
       // 旧字节没有地点包：缺口要具名，不能读成“没去过任何地方”。
       expect(await screen.findByTestId("memory-places-gap")).toHaveTextContent("未携带地点");
       // 同样，旧字节没有上次会话成员时，不能说 Kin 没有会话。
@@ -281,7 +281,7 @@ describe("记忆面板：承诺与人物结论都是历史记录", () => {
   it("读数失败时面板保持挂载并具名报错，不铺一份记忆", async () => {
     openMemory("read_failed");
     const failure = await screen.findByTestId("memory-read-failure");
-    expect(failure).toHaveTextContent("disconnected");
+    expect(failure).toHaveTextContent("模拟场景：记忆读取失败");
     expect(screen.queryByTestId("memory-commitments")).toBeNull();
     expect(screen.queryByTestId("memory-beliefs")).toBeNull();
   });

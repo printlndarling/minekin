@@ -29,7 +29,7 @@ describe("会话面板：显示观察到的会话", () => {
     await screen.findByTestId("session-state");
     expect(screen.getByTestId("session-state")).toHaveTextContent("运行中");
     expect(screen.getByTestId("session-available")).toHaveTextContent("stop");
-    expect(screen.getByTestId("session-available")).toHaveTextContent("start");
+    expect(screen.getByTestId("session-available")).toHaveTextContent("启动");
     const unavailable = screen.getByTestId("session-unavailable");
     expect(unavailable).not.toHaveTextContent("启动");
     expect(unavailable).toHaveTextContent("暂停");
@@ -56,16 +56,16 @@ describe("会话面板：显示观察到的会话", () => {
           initialPage="session"
         />,
       );
-      expect(await screen.findByTestId("session-freshness")).toHaveTextContent("读数已陈旧");
+      expect(await screen.findByTestId("session-freshness")).toHaveTextContent("这是上次读到的会话状态");
     } finally {
       globalThis.fetch = original;
     }
   });
 
-  it("会话读数失败时面板保持挂载并具名报错，不铺一个可用的假表单", async () => {
+  it("这次没有读到会话状态时面板保持挂载并具名报错，不铺一个可用的假表单", async () => {
     openSession("read_failed");
     const failure = await screen.findByTestId("session-read-failure");
-    expect(failure).toHaveTextContent("disconnected");
+    expect(failure).toHaveTextContent("没有读到会话状态");
     expect(screen.queryByTestId("session-stop-submit")).toBeNull();
   });
 });
@@ -75,7 +75,7 @@ describe("会话面板：停止只在会话非空闲且显式确认时可用", (
     openSession("fields_unknown");
     await screen.findByTestId("session-state");
     expect(screen.getByTestId("session-state")).toHaveTextContent("空闲");
-    expect(screen.getByTestId("session-stop-locked")).toHaveTextContent("没有运行中的会话");
+    expect(screen.getByTestId("session-stop-locked")).toHaveTextContent("现在没有正在玩的会话可以停");
     expect(screen.getByTestId("session-stop-submit")).toBeDisabled();
     expect(screen.getByTestId("panel-session-control").querySelector("input[type=checkbox]")!).toBeDisabled();
   });
@@ -92,7 +92,7 @@ describe("会话面板：停止只在会话非空闲且显式确认时可用", (
 
     expect(await screen.findByTestId("session-result-stopped")).toBeInTheDocument();
     const buckets = screen.getByTestId("session-report-buckets");
-    expect(buckets).toHaveTextContent("已确认 1");
+    expect(buckets).toHaveTextContent("确认 1 个");
     expect(buckets).toHaveTextContent("4242");
     expect(screen.queryByTestId("session-result-blocked")).toBeNull();
   });
@@ -105,7 +105,7 @@ describe("会话面板：停止只在会话非空闲且显式确认时可用", (
 
     expect(await screen.findByTestId("session-result-blocked")).toBeInTheDocument();
     const buckets = screen.getByTestId("session-report-buckets");
-    expect(buckets).toHaveTextContent("未确认 1");
+    expect(buckets).toHaveTextContent("没确认 1 个");
     expect(screen.queryByTestId("session-result-stopped")).toBeNull();
   });
 
@@ -153,7 +153,7 @@ describe("会话面板：停止只在会话非空闲且显式确认时可用", (
       await userEvent.click(screen.getByTestId("session-stop-submit"));
 
       const refusal = await screen.findByTestId("session-refusal");
-      expect(refusal).toHaveTextContent("write_refused");
+      expect(refusal).toHaveTextContent("没有停下来");
       expect(refusal).toHaveTextContent("session_not_running");
       // A refused stop reports no success.
       expect(screen.queryByTestId("session-result-stopped")).toBeNull();
@@ -204,7 +204,7 @@ describe("会话面板：暂停与恢复只按受管作业报出的状态出现"
           initialPage="session"
         />,
       );
-      expect(await screen.findByTestId("session-pause-unreported")).toHaveTextContent("没有报告暂停状态");
+      expect(await screen.findByTestId("session-pause-unreported")).toHaveTextContent("没有报告能不能暂停");
       expect(screen.queryByTestId("session-pause-submit")).toBeNull();
       expect(screen.queryByTestId("session-resume-submit")).toBeNull();
     } finally {
@@ -238,13 +238,13 @@ describe("会话面板：暂停与恢复只按受管作业报出的状态出现"
       );
       await screen.findByTestId("session-pause-state");
       expect(screen.getByTestId("session-pause-state")).toHaveTextContent("未暂停");
-      expect(screen.getByTestId("session-pause-notice")).toHaveTextContent("仍可能受伤或死亡");
+      expect(screen.getByTestId("session-pause-notice")).toHaveTextContent("仍然可能受伤或死亡");
       expect(screen.getByTestId("session-pause-submit")).toBeEnabled();
       expect(screen.getByTestId("session-resume-submit")).toBeDisabled();
 
       await userEvent.click(screen.getByTestId("session-pause-submit"));
 
-      expect(await screen.findByTestId("session-pause-accepted")).toHaveTextContent("下一步边界");
+      expect(await screen.findByTestId("session-pause-accepted")).toHaveTextContent("等这一步做完就停");
       expect(posts).toEqual(["http://127.0.0.1:8000/api/v1/dashboard/session/pause"]);
       expect(document.body.textContent?.toLowerCase()).not.toContain("csrf");
     } finally {
@@ -288,7 +288,7 @@ describe("会话面板：暂停与恢复只按受管作业报出的状态出现"
 
       await userEvent.click(screen.getByTestId("session-resume-submit"));
 
-      expect(await screen.findByTestId("session-pause-accepted")).toHaveTextContent("新的世界读数");
+      expect(await screen.findByTestId("session-pause-accepted")).toHaveTextContent("看到新的情况后再动");
       expect(posts).toEqual(["http://127.0.0.1:8000/api/v1/dashboard/session/resume"]);
     } finally {
       globalThis.fetch = original;

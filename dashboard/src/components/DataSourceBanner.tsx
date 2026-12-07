@@ -22,18 +22,17 @@ export interface DataSourceBannerProps {
  */
 function healthText(health: ReadHealth, isFetching: boolean, nowMs: number): string {
   if (health.failureStreak > 0) {
-    const broke = health.firstFailureAtMs === null ? "断开起点未记录" : `已持续 ${formatSpan(nowMs - health.firstFailureAtMs)}`;
-    const lastSuccess = health.lastSuccessAtMs === null ? "尚无成功读数" : `末次成功 ${formatAge(new Date(health.lastSuccessAtMs).toISOString(), nowMs)}`;
-    return `断连 · 连续 ${health.failureStreak} 次读取失败 · ${broke} · ${lastSuccess} · 每 ${POLL_INTERVAL_MS / 1000} 秒自动重试`;
+    const broke = health.firstFailureAtMs === null ? "" : `，已经持续 ${formatSpan(nowMs - health.firstFailureAtMs)}`;
+    return `没有连上 · 连续 ${health.failureStreak} 次读取失败${broke} · 每 ${POLL_INTERVAL_MS / 1000} 秒自动重试`;
   }
-  if (health.lastSuccessAtMs === null) return isFetching ? "首次读取中…" : "等待首次读取";
+  if (health.lastSuccessAtMs === null) return isFetching ? "正在读取…" : "等待第一次读取";
   // A page that went deaf and got its reads back is not the same fact as one that never
   // missed a poll, so the closed break stays in the healthy line instead of vanishing.
   const recovered =
     health.lastOutage === null
       ? ""
-      : ` · 已自行恢复 ${health.recoveredCount} 次读取中断（最近连续 ${health.lastOutage.failedReads} 次失败、持续 ${formatSpan(health.lastOutage.spanMs)}）`;
-  return `读数正常 · 末次成功 ${formatAge(new Date(health.lastSuccessAtMs).toISOString(), nowMs)} · 每 ${POLL_INTERVAL_MS / 1000} 秒轮询${recovered}`;
+      : ` · 中途断过 ${health.recoveredCount} 次（持续 ${formatSpan(health.lastOutage.spanMs)}），已自己恢复`;
+  return `已连上 · ${formatAge(new Date(health.lastSuccessAtMs).toISOString(), nowMs)}更新 · 每 ${POLL_INTERVAL_MS / 1000} 秒自动刷新${recovered}`;
 }
 
 /** Loud about provenance: mock readings must never be mistaken for a live Kin. */
@@ -42,7 +41,7 @@ export function DataSourceBanner({ descriptor, scenario, onScenarioChange, failu
   return (
     <div className={`${styles.banner} ${descriptor.mock ? styles.bannerMock : styles.bannerReal}`} data-testid="data-source-banner">
       <div className={styles.left}>
-        <span className={styles.badge}>{descriptor.mock ? "模拟数据 MOCK" : "真实读数"}</span>
+        <span className={styles.badge}>{descriptor.mock ? "演示数据" : "真实数据"}</span>
         <span className={styles.label}>{descriptor.label}</span>
         <span className={styles.note}>{descriptor.note}</span>
       </div>
@@ -74,7 +73,7 @@ export function DataSourceBanner({ descriptor, scenario, onScenarioChange, failu
       </div>
       {failure ? (
         <p className={styles.failure} data-testid="read-failure">
-          读取失败 · {failure.kind}：{failure.message} 面板值全部按未知显示。
+          读取失败：{failure.message}。下面的值先按未知显示。
         </p>
       ) : null}
     </div>

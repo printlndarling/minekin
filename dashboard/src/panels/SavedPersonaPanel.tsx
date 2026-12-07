@@ -13,10 +13,10 @@ const VALUES: Readonly<Record<string, string>> = {
 
 export function SavedPersonaPanel({ persona }: { readonly persona: Field<SavedPersona> | undefined }) {
   const value = persona !== undefined && "value" in persona ? persona.value : null;
-  return <Panel title="角色人格 · 已保存的倾向" testId="panel-saved-persona"
-    note="这份人格随角色保存，不会在每次启动或改名时重抽。倾向不是固定动作脚本，也不证明模型已表现出相应行为。">
+  return <Panel title="他的性格" testId="panel-saved-persona"
+    note="这些倾向跟着角色保存，启动或改名都不会重新抽。它们不是固定动作，也不代表模型真的已经这样表现过。">
     {value === null ? <p className={styles.state} data-testid="persona-gap">
-      {persona !== undefined && "gap" in persona ? persona.gap.reason : "当前身份接口未携带人格读数，不自动生成默认人格。"}
+      {persona !== undefined && "gap" in persona ? persona.gap.reason : "现在读不到性格设置，也不会自动生成一份默认的。"}
     </p> : <>
       <dl className={styles.fields}>
         {Object.entries(TRAITS).map(([name, label]) => <div className={styles.field} key={name}>
@@ -24,12 +24,12 @@ export function SavedPersonaPanel({ persona }: { readonly persona: Field<SavedPe
           <dd className={styles.value}>{value.traits[name]} / 9</dd>
         </div>)}
       </dl>
-      <p className={styles.stability}>倾向评分为 1–9，不是技能熟练度或成功概率。</p>
-      <h3 className={styles.inputLabel}>价值优先顺序</h3>
-      <ol aria-label="价值优先顺序">
+      <p className={styles.stability}>每项是 1 到 9 的倾向，不是熟练度，也不是成功率。</p>
+      <h3 className={styles.inputLabel}>他更看重什么</h3>
+      <ol aria-label="他更看重什么">
         {value.value_priority.map((name) => <li key={name}>{VALUES[name]}</li>)}
       </ol>
-      <details><summary>版本与来源摘要</summary>
+      <details><summary>这份性格从哪来</summary>
         <p className={styles.mono}>{value.algorithm} · v{value.schema_version}</p>
         <p className={styles.mono}>manifest_sha256={value.manifest_sha256}</p>
       </details>

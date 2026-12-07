@@ -4,14 +4,14 @@ import type { Tone } from "../components/Pill";
 import { formatSpan } from "../lib/format";
 
 export const FAILURE_KIND_LABELS: Record<ReadFailureKind, string> = {
-  not_configured: "未配置",
-  disconnected: "断连",
-  timeout: "超时",
-  contract_mismatch: "契约不符",
-  permission_denied: "无权限",
+  not_configured: "还没填地址",
+  disconnected: "没有连上",
+  timeout: "等了太久",
+  contract_mismatch: "数据格式对不上",
+  permission_denied: "没有权限",
   cancelled: "已取消",
-  write_refused: "被拒绝",
-  unknown: "读数异常",
+  write_refused: "没有接受",
+  unknown: "读到的东西不对",
 };
 
 export interface ReadLike {

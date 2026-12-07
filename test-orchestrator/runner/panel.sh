@@ -42,6 +42,11 @@ PANEL_PORT="${MINEKIN_PANEL_PORT:-5175}"
 CONTAINER="${MINEKIN_PANEL_CONTAINER:-minekin-panel-gateway}"
 WAIT_SECONDS="${MINEKIN_PANEL_WAIT_SECONDS:-60}"
 PANEL_AGENT="${MINEKIN_PANEL_AGENT:-pnpm}"
+# Where the dev server forwards `/live/*`. The demo publishes the game window's
+# stream on this machine's loopback, and the panel's own proxy reaches it from the
+# host. A run on another port names it here; a dashboard with no run shows the
+# picture's absence rather than an error page.
+LIVE_TARGET="${MINEKIN_PANEL_LIVE_TARGET:-http://127.0.0.1:8790}"
 
 refuse() {
     printf 'panel: %s\n' "$1" >&2
@@ -199,6 +204,7 @@ printf 'panel: Ctrl-C stops the panel and this command'\''s own gateway containe
 serve_panel() {
     cd "${REPOSITORY_ROOT}/dashboard"
     MINEKIN_GATEWAY_TARGET="http://127.0.0.1:${GATEWAY_PORT}" \
+        MINEKIN_LIVE_TARGET="${LIVE_TARGET}" \
         "${PANEL_AGENT}" dev --port "${PANEL_PORT}" --strictPort
 }
 

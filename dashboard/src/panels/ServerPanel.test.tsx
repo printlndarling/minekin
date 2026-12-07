@@ -42,7 +42,7 @@ describe("服务器设置", () => {
     expect(screen.getByTestId("server-port")).toHaveValue("25567");
     await waitFor(() => expect(screen.getByTestId("server-save")).toBeDisabled());
     expect(screen.getByTestId("server-probe")).toBeDisabled();
-    await userEvent.click(screen.getByRole("button", { name: "放弃服务器草稿" }));
+    await userEvent.click(screen.getByRole("button", { name: "放弃修改" }));
     await waitFor(() => expect(screen.getByTestId("server-port")).toHaveValue("25568"));
   });
 

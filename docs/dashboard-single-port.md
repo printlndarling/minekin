@@ -31,3 +31,33 @@ pnpm --dir dashboard exec playwright test --config playwright.single-port.config
 验收夹具独有的带随机令牌退出请求会先关闭数据库再清理它自己创建的临时根；该测试控制路由不存在于产品 Gateway。异常硬杀仍可能留下系统临时目录，不能自动扫描删除其他会话数据。2026-10-04 本机 Chromium 两用例通过（真实界面和真实本地 API，未包含游戏/JVM/模型供应商）。
 
 启动任务卡分别显示准备、监督、收尾、失败与监督中断。准备进度按处理文件条数计（含缓存核对），不是下载字节或入服百分比；准备返回后的新取得/缓存复用计数也不证明游戏可操作。准备中取消或失败时，不把中间计数当作完整缓存清单；输入释放沿用独立读数，不从任务结束推断。新增窄屏 Chromium 用例仅替换任务查询以覆盖准备→监督两种界面状态，另外两用例仍走真实 Gateway/SQLite；三用例均不是游戏或真实下载验收。
+
+## 看正在玩的 Minecraft 画面
+
+带采集的 demo 会话会把游戏窗口的画面送到面板首页。默认开启，不需要另开参数：
+
+```bash
+MINEKIN_SERVER_JAR=.tmp/mc-1.20.1-server.jar \
+MINEKIN_DEMO_VOLUME=minekin-local-demo2 \
+MINEKIN_DEMO_KIN=kin-3x3-fresh-20261002 \
+MINEKIN_DEMO_BUNDLE_PROFILE=/src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json \
+bash test-orchestrator/runner/demo.sh --skills
+```
+
+面板另开一个终端：
+
+```bash
+MINEKIN_DEMO_VOLUME=minekin-local-demo2 \
+MINEKIN_DEMO_KIN=kin-3x3-fresh-20261002 \
+bash test-orchestrator/runner/demo.sh --browse
+```
+
+打开 `http://127.0.0.1:5175/?adapter=gateway&gateway=/gateway`。会话开始后，首页出现带「实时」标记的游戏画面；会话结束后画面断开，页面写明断开，不保留最后一帧。
+
+- 画面来自 Xvfb 上的游戏窗口。`domain.sh` 用 ffmpeg 抓帧，`tools/live_view_stream.py` 把 JPEG 发成 MJPEG，容器内监听 `0.0.0.0:8790`，`run.sh` 只把它发布到 127.0.0.1 的同一端口。
+- 面板开发服务器把 `/live/status` 和 `/live/stream.mjpg` 转到 `MINEKIN_LIVE_TARGET`（默认 `http://127.0.0.1:8790`）。读模型端口和画面端口是两个端口，`run.sh` 拒绝它们取同一个值。
+- 关闭采集用 `MINEKIN_DEMO_LIVE_VIEW=0`，换端口用 `MINEKIN_DEMO_LIVE_PORT`。面板一侧要跟着改 `MINEKIN_PANEL_LIVE_TARGET`。
+- 没有登录校验，也不对外发布；它只用于本机演示。别把这个端口映射到公网。
+- 从面板「开始玩」触发的会话不经过 `domain.sh`，没有采集进程；首页会说明没有画面，不会放示例视频或旧截图。
+
+2026-12-07 本机核对：`/live/status` 返回 `{"streaming": true, "frames": 45, "last_frame_age_ms": 34, "error": null}`，Chrome 首页显示真实的 Minecraft 日落画面和「实时」标记。没有验证其它浏览器、远程网络、多观众、长时间断流和声音。
