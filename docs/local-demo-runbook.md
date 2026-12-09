@@ -1811,3 +1811,21 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_ARMED_KIN=1 MINEKIN
 **判定**：`fight_back` 一次没有出现，没有挥击确认，没有击杀；给出的木镐与石斧没有被用到。21 次调用与 11 个来源为模型的步（第 1 到 10 步、第 14 步）相差 10 次，和九个危险步加最后 1 次在死亡时取消的调用对得上；账本没有逐次调用记录，这个对应是从调用数、步来源和决策路径的代码读出来的。九个危险步的决策来源都是本地保护，它在"正在掉血、近身挥击范围内有敌人或刚重生"时只走一步后撤；模型的回答在危险监视触发后被取消，没有落地。所以这一次读到的不是"模型不愿格斗"，而是"模型在危险中没有得到可以落地的一次选择"。两次死亡都是骷髅从远处射杀，蜘蛛一直留在挥击距离之外。白天时钟是 19131，仍在夜里。
 
 **按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入，没有重新登记。没有读到模型面对近身敌人时的选择，不能据此说模型会打或不会打；本地保护只后撤是现有设计，这次读数把它在连续受击下的后果量了出来。下一步按执行计划追加六十九的队列推进夜间庇护能力。
+
+## 六之七十九、夜间庇护读数交付：放置格进了摘要，活体里模型刚合出工作台就被打断（2026-12-09，本机受控 1.20.1，run `3f2f101a96324b988be29c8f3bd1c9f8`）
+
+**背景**：上一张卡的读数说明模型能选 `use_target`，但摘要只给瞄准方块的名字，没有朝向，也没有放置格；放置格落在自身碰撞体时会被拒止。这一轮把瞄准朝向与相对脚部的放置格写进摘要，让模型能判断一块方块会放到哪里。夜间场景沿用同一受控世界，不做武器设置，目标数量 64（不可达），让运行不会因目标达成提前收口。
+
+**环境与命令**：候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002` 与 TLS 终止点同前，检出 `f04c13a`，normal 难度，24 步上限、700 秒等待、费用上限 5000：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-shelter.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000 --goal-quantity 64
+```
+
+**读数**：run `3f2f101a…`，会话 `3c934c36…`，server run-20。服务端日志 08:43:37 加入，08:43:42 `Set the time to 14000`，08:45:08 `minekin was shot by Skeleton`，08:45:11 离开。14 步、14 步确认、`stop_reason: PLAYER_DEAD`、`goal_met: false`、15 次模型调用、花费 173、额度拒绝 0；世界读数接纳 169 帧、拒收 0、过期丢弃 0，`newest_admitted_tick: 2259`、`newest_day_time: 15757`；动作 ACCEPTED 21、STARTED 9、SUCCEEDED 10、拒收 0；停止回执 `asked: [160]`、`released: [160]`、`unconfirmed: []`、`input_release_failed: false`、`outcome: STOPPED_ON_REQUEST`。
+
+**步序**：第 1 步砍木、第 2 步拾取、第 3 步转身、第 4 步 4 块木板、第 5 步工作台、第 6 步关界面，均确认。第 6 步的模型理由逐字：`The crafting screen is open with no craft options; close it so the crafting table can be placed for a 3x3 grid.` 第 7 到 14 步都是本地后撤，目标僵尸，每次 1.5 秒，移动 6.26、4.27、5.11、4.64、5.27、4.83、4.72、5.26 格，全部确认；第 15 次模型调用在骷髅射杀时取消，运行按 `PLAYER_DEAD` 停下。没有任何 `use_target` 步，放置格没有被模型选中。
+
+**判定**：放置格已经进了摘要，单元测试也钉住了换算和缺失时的空值；活体里没有取得模型选中放置的读数。模型在僵尸出现前的最后一次自由选择正要放下工作台，下一次决策就被危险监视接管；之后每次问模型，等待中都有新的掉血，回答被取消，本地保护只走一步后撤。15 次调用与 6 个模型步、8 个危险步和最后 1 次在死亡时取消的调用对得上；账本没有逐次调用记录，这个对应是从调用数、步来源和决策路径代码读出来的。
+
+**按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入。新字段在单元测试里成立，活体里模型是否注意到、是否会用它放置都没有读数。下一张卡转向连续受击时的回答窗口，见执行计划追加七十。
