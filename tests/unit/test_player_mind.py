@@ -4080,6 +4080,73 @@ def test_the_document_carries_the_newest_model_call_redacted_diagnostics() -> No
     assert fresh.as_document()["last_model_call"] is None
 
 
+def test_the_document_carries_the_recent_model_calls_in_order_and_bounded() -> None:
+    """Every call's redacted record survives in the run document, including the calls the
+    danger watch cancelled: those leave no step, so this list is the only place their
+    elapsed time and outcome can be read. The list is bounded and the number of older
+    calls it could not carry is stated instead of silently dropping them."""
+
+    mind, ledger = mind_with()
+    ledger.record_call(
+        "openai_compatible",
+        "kin-test-model",
+        1,
+        CallOutcome.OK,
+        request_tokens=100,
+        response_tokens=20,
+        elapsed_ms=900,
+    )
+    ledger.record_call(
+        "openai_compatible",
+        "kin-test-model",
+        2,
+        CallOutcome.CANCELLED,
+        reason=UnavailableReason.CANCELLED,
+        attempts=1,
+        elapsed_ms=3100,
+        phase="read",
+    )
+
+    document = mind.as_document()
+    recent = cast(list[dict[str, object]], document["recent_model_calls"])
+    assert [record["outcome"] for record in recent] == ["ok", "cancelled"]
+    assert recent[1]["reason"] == "CANCELLED"
+    assert recent[1]["elapsed_ms"] == 3100
+    assert document["model_calls_omitted"] == 0
+
+    fresh, _ = mind_with()
+    assert fresh.as_document()["recent_model_calls"] == []
+    assert fresh.as_document()["model_calls_omitted"] == 0
+
+
+def test_the_recent_model_call_list_keeps_the_newest_and_counts_the_rest() -> None:
+    """A long run cannot turn the run document into a full call log. The newest records
+    stay, and the older ones are counted so a reader knows the list is a tail, not the
+    whole run."""
+
+    from minekin_core.application.player_mind import RECENT_MODEL_CALLS_LIMIT
+
+    mind, ledger = mind_with()
+    total = RECENT_MODEL_CALLS_LIMIT + 8
+    for index in range(total):
+        ledger.record_call(
+            "openai_compatible",
+            "kin-test-model",
+            index + 1,
+            CallOutcome.OK,
+            request_tokens=10,
+            response_tokens=2,
+            elapsed_ms=100 + index,
+        )
+
+    document = mind.as_document()
+    recent = cast(list[dict[str, object]], document["recent_model_calls"])
+    assert len(recent) == RECENT_MODEL_CALLS_LIMIT
+    assert recent[0]["intent_generation"] == total - RECENT_MODEL_CALLS_LIMIT + 1
+    assert recent[-1]["intent_generation"] == total
+    assert document["model_calls_omitted"] == total - RECENT_MODEL_CALLS_LIMIT
+
+
 # ------------------------------------------------------- the place spoor and the move_to offer
 
 
