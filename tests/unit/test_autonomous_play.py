@@ -21,6 +21,7 @@ import pytest
 from google.protobuf.message import Message
 
 from minekin_core.adapters.model import OffModelProvider
+from minekin_core.application import autonomous_play
 from minekin_core.application.autonomous_play import (
     CONTROL_CHANNEL_LOST,
     DEFAULT_STEP_BUDGET,
@@ -1075,6 +1076,214 @@ def test_a_threat_already_on_the_decision_reading_does_not_cut_the_model_wait() 
     assert step.intent.source == "model"
     assert step.intent.model_refusal == ""
     assert step.outcome.result is ActionResultClass.CONFIRMED
+
+
+ZOMBIE = EntityCandidate(
+    observation_id="e-zombie",
+    entity_type="minecraft:zombie",
+    relative_x=2.0,
+    relative_y=0.0,
+    relative_z=0.0,
+    line_of_sight=True,
+)
+
+
+def _face_the_threat() -> Decision:
+    return Decision(
+        skill_id="turn_to",
+        reason="face the threat",
+        intent_generation=1,
+        arguments={"yaw_degrees": 0.0, "pitch_degrees": 30.0},
+    )
+
+
+def test_after_a_protection_step_the_model_answers_through_damage_taken_during_the_wait() -> None:
+    """The 2026-12-09 night shelter: a pursuer's hits cancelled every wait, so the model was
+    never heard while eight local retreats walked and a skeleton killed the Kin. Once the
+    protection has taken its confirmed step away, the next wait may outlast the damage that
+    step was answering: the answer is applied and judged on the newest reading, and the run
+    document counts the calls the window opened for and the damage they let pass."""
+
+    stage = Stage(reading(), reading(tick=130, health=16.0))
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class PursuingProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            self.calls += 1
+            if self.calls == 1:
+                stage.current = reading(tick=120, health=16.0)
+            else:
+                stage.current = reading(tick=140, health=12.0)
+            return _face_the_threat()
+
+    mind = mind_for(PursuingProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["retreat", "turn_to"]
+    assert result.steps[0].intent.source == "local_reflection"
+    assert result.steps[0].intent.model_refusal == "CANCELLED"
+    assert result.steps[1].intent.source == "model"
+    assert result.steps[1].intent.model_refusal == ""
+    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 1}
+
+
+def test_the_answer_window_closes_after_its_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A window is a wait, not a truce: once its seconds are gone, a hit that lands during
+    the wait ends it and the protection takes the step, exactly as before."""
+
+    monkeypatch.setattr(autonomous_play, "DANGER_ANSWER_WINDOW_S", -1.0)
+    stage = Stage(reading(), reading(tick=130, health=16.0))
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class PursuingProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            self.calls += 1
+            if self.calls == 1:
+                stage.current = reading(tick=120, health=16.0)
+            else:
+                stage.current = reading(tick=140, health=12.0)
+            return _face_the_threat()
+
+    mind = mind_for(PursuingProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["retreat", "retreat"]
+    assert result.steps[1].intent.source == "local_reflection"
+    assert result.steps[1].intent.model_refusal == "CANCELLED"
+    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 0}
+
+
+def test_a_hit_after_the_window_cuts_a_wait_the_first_hit_bought(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The window lets the wait outlive the damage it already answered; it does not make the
+    body invulnerable for the call. A later hit, below the health the window has already
+    seen, ends the wait even when the ask reading's own drop is still on every reading."""
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(autonomous_play, "monotonic", lambda: clock["now"])
+    stage = Stage(reading(), reading(tick=130, health=16.0))
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class TwoHitsProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request
+            self.calls += 1
+            if self.calls == 1:
+                stage.current = reading(tick=120, health=16.0)
+                return _face_the_threat()
+            stage.current = reading(tick=140, health=12.0)
+            assert abort is not None
+            assert abort() is False
+            clock["now"] = 104.0
+            stage.current = reading(tick=160, health=8.0)
+            assert abort() is True
+            return _face_the_threat()
+
+    mind = mind_for(TwoHitsProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["retreat", "retreat"]
+    assert result.steps[1].intent.source == "local_reflection"
+    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 1}
+
+
+def test_a_hostile_closing_in_still_cuts_the_windowed_wait() -> None:
+    """The window tolerates damage the protection just answered, not a body it has never
+    seen. A hostile entering swing reach ends the wait even when the health did not fall."""
+
+    stage = Stage(reading(), reading(tick=130, health=16.0))
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class ClosingInProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            self.calls += 1
+            if self.calls == 1:
+                stage.current = reading(tick=120, health=16.0)
+            else:
+                stage.current = reading(tick=140, health=16.0, entities=(ZOMBIE,))
+            return _face_the_threat()
+
+    mind = mind_for(ClosingInProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["retreat", "retreat"]
+    assert result.steps[1].intent.source == "local_reflection"
+    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 0}
+
+
+def test_death_still_cuts_the_windowed_wait() -> None:
+    """The one reading no window can tolerate: the body died. The run stops with the death
+    named; no answer bought past a hit is applied to a body that is gone."""
+
+    stage = Stage(reading(), reading(tick=130, health=16.0))
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class DyingProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            self.calls += 1
+            if self.calls == 1:
+                stage.current = reading(tick=120, health=16.0)
+            else:
+                dead = reading(tick=140)
+                stage.current = replace(
+                    dead, self_state=replace(dead.self_state, health=0.0, alive=False)
+                )
+            return _face_the_threat()
+
+    mind = mind_for(DyingProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["retreat"]
+    assert result.stop_reason == "PLAYER_DEAD"
+    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 0}
+
+
+def test_a_model_step_before_the_damage_does_not_open_the_window() -> None:
+    """The window belongs to the protection's step, not to any wait that happens to follow
+    a model step. A first hit with no confirmed retreat behind it still ends the wait."""
+
+    stage = Stage(reading(), reading(tick=120))
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class LateProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            self.calls += 1
+            if self.calls == 2:
+                stage.current = reading(tick=140, health=16.0)
+            return _face_the_threat()
+
+    mind = mind_for(LateProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["turn_to", "retreat"]
+    assert result.steps[0].intent.source == "model"
+    assert result.steps[1].intent.source == "local_reflection"
+    assert result.steps[1].intent.model_refusal == "CANCELLED"
+    assert result.as_document()["danger_window"] == {"calls": 0, "damage_tolerated": 0}
 
 
 def test_dead_body_does_not_satisfy_a_goal_even_with_last_held_inventory() -> None:

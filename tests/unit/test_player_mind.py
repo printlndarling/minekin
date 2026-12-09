@@ -70,6 +70,7 @@ from minekin_core.domain.danger_catalog import (
     HOSTILE_CLOSED_IN,
     danger_reason,
     danger_since,
+    hostile_closed_in,
 )
 from minekin_core.domain.decision_policy import decision_policy_from_environment
 from minekin_core.domain.goal_spec import Milestone
@@ -2979,6 +2980,24 @@ def test_danger_reason_names_the_fact_danger_since_only_nods_at() -> None:
     assert (
         danger_reason(decided, reading(tick=120, self_state=replace(state(), alive=False)))
         == PLAYER_DEAD
+    )
+
+
+def test_hostile_closed_in_is_readable_apart_from_a_health_drop() -> None:
+    """The answer window asks this fact on its own, because one reading names one reason:
+    a hit and a body entering reach can arrive together, and the body must still be seen.
+    The same boundaries as `danger_reason`: generation and identity, never health."""
+
+    decided = reading(tick=100)
+    assert not hostile_closed_in(None, reading(tick=120, entities=(slime(),)))
+    assert not hostile_closed_in(decided, None)
+    assert not hostile_closed_in(decided, reading(tick=120))
+    assert hostile_closed_in(
+        decided, reading(tick=120, self_state=replace(state(), health=12), entities=(slime(),))
+    )
+    assert not hostile_closed_in(decided, reading(tick=120, entities=(pig(),)))
+    assert not hostile_closed_in(
+        decided, replace(reading(tick=120, entities=(slime(),)), generation=2)
     )
 
 

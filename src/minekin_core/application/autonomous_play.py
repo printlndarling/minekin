@@ -30,10 +30,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from time import monotonic
 from types import MappingProxyType
 from typing import Final, Protocol
 
 from minekin_core.application.player_mind import (
+    DECISION_FROM_LOCAL,
     DECISION_PRECONDITION_CHANGED,
     NO_LATEST_OBSERVATION,
     PLAYER_DEAD,
@@ -55,7 +57,7 @@ from minekin_core.application.world_skills import (
     SessionStopRequested,
     WorldSkills,
 )
-from minekin_core.domain.danger_catalog import danger_since
+from minekin_core.domain.danger_catalog import DAMAGE_TAKEN, danger_reason, hostile_closed_in
 from minekin_core.domain.perception import WorldObservationValue
 from minekin_core.domain.world_actions import (
     ActionResultClass,
@@ -95,6 +97,16 @@ PAUSE_DECISION_DISCARDED: Final = "DECISION_DISCARDED"
 #: How often a parked turn asks whether the session is still there. The same question the
 #: stop watcher asks, and the answer has to arrive before the runtime can wind down.
 PAUSE_POLL_S: Final = 0.2
+
+#: How long a model wait may outlive damage taken, once the local protection's retreat has
+#: just been confirmed. The 2026-12-09 shelter run showed the failure this answers: a
+#: pursuer hit during every wait, each answer was cancelled, eight local retreats walked,
+#: and the model was never heard. One wait per protection step may now run through the
+#: hits that step was answering, for this many seconds measured from the ask; a later hit,
+#: a hostile entering swing reach, and a death still end the wait. The bound is the same
+#: scale as the respawn decision's shortened timeout, and it caps how long the body may
+#: stand still under attack while the model thinks.
+DANGER_ANSWER_WINDOW_S: Final = 3.0
 
 
 class ObservationSource(Protocol):
@@ -222,6 +234,11 @@ class AutonomousRun:
     #: time the loop notices, the witness is gone — so the loop names it as it catches it.
     stop_detail: str = ""
     mind_document: Mapping[str, object] = MappingProxyType({})
+    #: The answer window's own count: model waits made with the window open, and how many
+    #: of them had damage land during the wait and were let through. A windowed call that
+    #: saw no damage is counted in `calls` only, so a reader can tell a wait the window
+    #: saved from a quiet one.
+    danger_window: Mapping[str, object] = MappingProxyType({})
 
     def as_document(self) -> dict[str, object]:
         return {
@@ -232,6 +249,7 @@ class AutonomousRun:
                 1 for step in self.steps if step.outcome.result is ActionResultClass.CONFIRMED
             ),
             "mind": dict(self.mind_document),
+            "danger_window": dict(self.danger_window),
         }
 
     def confirmed_craft_products(self) -> frozenset[str]:
@@ -296,6 +314,25 @@ def _decision_invalidation(
     ) != intent.observation_ref and intent.skill not in mind.feasible_skills(after):
         return "SKILL_PRECONDITION_CHANGED"
     return ""
+
+
+def _protection_step_confirmed(steps: list[AutonomousStep]) -> bool:
+    """Whether the step just filed was the local protection's own retreat, confirmed.
+
+    The answer window opens off this step and no other: the protection has moved the body
+    off the damage it answered, so one wait may now outlast the next hit. A model's own
+    retreat does not open it — that step was already a choice the model made, and the next
+    wait needs no rescuing from the watch.
+    """
+
+    if not steps:
+        return False
+    step = steps[-1]
+    return (
+        step.intent.source == DECISION_FROM_LOCAL
+        and step.intent.skill == "retreat"
+        and step.outcome.result is ActionResultClass.CONFIRMED
+    )
 
 
 def _session_ending(skills: WorldSkills) -> tuple[str, str] | None:
@@ -416,6 +453,8 @@ async def run_autonomous_loop(
     stop_detail = ""
     asked_on = ""
     spent = 0
+    window_calls = 0
+    window_damage_calls = 0
     while spent < step_budget:
         stop_reason = STEP_BUDGET_SPENT
         if pause is not None and pause.requested:
@@ -481,6 +520,17 @@ async def run_autonomous_loop(
             stop_reason = NO_FRESH_OBSERVATION
             break
 
+        # The answer window opens only off a confirmed local protection retreat. Its
+        # first hit is tolerated for `DANGER_ANSWER_WINDOW_S`; the floor it records lets
+        # a later hit still cut the wait, and lets the answer that was bought through
+        # the tolerated hit be applied after the window closed without the same hit
+        # being counted twice.
+        window_end = (
+            monotonic() + DANGER_ANSWER_WINDOW_S if _protection_step_confirmed(steps) else None
+        )
+        window_floor: list[float | None] = [None]
+        window_tolerated: list[bool] = [False]
+
         # The model call is a blocking socket round-trip (see adapters/model/openai_compatible),
         # so it goes to a worker thread: run here on the loop, a real endpoint would freeze the
         # event loop for its full `timeout_ms`, starving the IPC reader and the stop-request
@@ -488,18 +538,42 @@ async def run_autonomous_loop(
         def danger(
             _reading: WorldObservationValue | None = reading,
             _death_count: int = death_count,
+            _window_end: float | None = window_end,
+            _floor: list[float | None] = window_floor,
+            _tolerated: list[bool] = window_tolerated,
         ) -> bool:
             """The watch handed to the provider: has the wait already outlived safety?
 
-            A death transition is the store's own count; the reading-level facts are
-            `danger_since`. A hostile already on the decision reading is the model's
-            choice, not a reason to cut the wait. The two values are bound as defaults so
-            this closure stays about the iteration that built it.
+            A death transition is the store's own count. A hostile that entered swing
+            reach was not on the decision reading, so it is new danger even when a health
+            drop in the same reading would name the damage first. Damage is the one fact
+            the answer window tolerates: inside the window every drop is let pass, and
+            after it only readings at or above the lowest health the window already saw
+            are — a hit below that floor is newer than what the protection answered. The
+            values are bound as defaults so this closure stays about the iteration that
+            built it; the two lists are how it reports back whether it let a hit pass.
             """
 
-            return observations.death_count != _death_count or danger_since(
-                _reading, observations.latest
-            )
+            if observations.death_count != _death_count:
+                return True
+            latest_reading = observations.latest
+            if hostile_closed_in(_reading, latest_reading):
+                return True
+            reason = danger_reason(_reading, latest_reading)
+            if reason != DAMAGE_TAKEN:
+                return reason != ""
+            if _window_end is None or latest_reading is None:
+                return True
+            health = latest_reading.self_state.health
+            if monotonic() < _window_end:
+                floor = _floor[0]
+                _floor[0] = health if floor is None else min(floor, health)
+                _tolerated[0] = True
+                return False
+            floor = _floor[0]
+            if floor is None:
+                return True
+            return health < floor
 
         intent = await asyncio.to_thread(
             mind.next_intent,
@@ -507,6 +581,10 @@ async def run_autonomous_loop(
             abort=danger,
             latest=lambda: observations.latest,
         )
+        if window_end is not None:
+            window_calls += 1
+            if window_tolerated[0]:
+                window_damage_calls += 1
         ending = _session_ending(skills)
         if ending is not None:
             mind.observe(observations.latest)
@@ -652,5 +730,9 @@ async def run_autonomous_loop(
             stop_reason = GOAL_HELD_IN_HAND
             break
     return AutonomousRun(
-        tuple(steps), stop_reason, stop_detail, MappingProxyType(mind.as_document())
+        tuple(steps),
+        stop_reason,
+        stop_detail,
+        MappingProxyType(mind.as_document()),
+        MappingProxyType({"calls": window_calls, "damage_tolerated": window_damage_calls}),
     )
