@@ -1015,7 +1015,7 @@ def observation_summary(
     side = crafting_grid_side(reading)
     summary: dict[str, object] = {
         "game_tick": reading.game_tick,
-        "time_of_day": time_of_day(reading.game_tick),
+        "time_of_day": time_of_day(reading.day_time),
         # The generic entity reading: nearest rendered bodies first, each with the type the
         # game names, the horizontal distance a player would judge, and whether the Kin can
         # see it. What any of them MEANS -- hostile, animal, trader, worth hitting -- is the

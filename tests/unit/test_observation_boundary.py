@@ -99,6 +99,10 @@ REVIEWED_WORLD_OBSERVATION_FIELDS = {
     # only when fresh. It is a reading the client's own tilt machinery uses, not a
     # server truth, and the attacker inside it is a candidate — never a verdict.
     "hurt",
+    # Reviewed for the day clock: the sky's own phase (`getTimeOfDay()`), separate
+    # from the world age in `game_tick` because `/time set` moves one and not the
+    # other. It is the only input to the model summary's `time_of_day` band.
+    "day_time",
 }
 
 REVIEWED_HURT_FIELDS = {

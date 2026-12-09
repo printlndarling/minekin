@@ -112,8 +112,12 @@ FABRIC_API_1201_SHA1 = "3e9cdd3e2f827ca9a259df9eb8e31949437b6bd4"
 # fresh hit reports who was shown as having hurt this body and what kind of
 # damage it was, so a Kin that was just struck can read the fact without the
 # Bridge guessing intent (card S3-SOCIAL-HURT-SOURCE-001).
-BRIDGE_1201_JAR_SHA256 = "5b9bdee5a4cb84fa18f6ab18910e487633f94ab1a3010d98c15d76d618455b34"
-BRIDGE_1201_JAR_SIZE = 1_499_059
+# A sixth 2026-12-08 renewal reports the client's day clock beside the world
+# age: `/time set` moves the day clock without moving the age, and a band read
+# from the age named `day` in a world the server had set to night (card
+# S4-TIME-OF-DAY-READS-THE-SKY-001).
+BRIDGE_1201_JAR_SHA256 = "af0e9ffb0da91d55874d30046a191b411fa21e732e20d1855d00b422763d0ce9"
+BRIDGE_1201_JAR_SIZE = 1_499_604
 BRIDGE_1201_JAR_RELATIVE_PATH = "bridge-1201/build/libs/minekin-bridge-1201-0.0.0.jar"
 
 

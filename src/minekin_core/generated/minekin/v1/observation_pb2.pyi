@@ -308,7 +308,7 @@ class HurtSource(_message.Message):
     def __init__(self, attacker_observation_id: _Optional[str] = ..., attacker_type: _Optional[str] = ..., source_type: _Optional[str] = ...) -> None: ...
 
 class WorldObservation(_message.Message):
-    __slots__ = ("generation", "game_tick", "self", "aim", "inventory", "visible_entities", "mining", "gui", "chat", "chat_omitted", "hurt")
+    __slots__ = ("generation", "game_tick", "self", "aim", "inventory", "visible_entities", "mining", "gui", "chat", "chat_omitted", "hurt", "day_time")
     GENERATION_FIELD_NUMBER: _ClassVar[int]
     GAME_TICK_FIELD_NUMBER: _ClassVar[int]
     SELF_FIELD_NUMBER: _ClassVar[int]
@@ -320,6 +320,7 @@ class WorldObservation(_message.Message):
     CHAT_FIELD_NUMBER: _ClassVar[int]
     CHAT_OMITTED_FIELD_NUMBER: _ClassVar[int]
     HURT_FIELD_NUMBER: _ClassVar[int]
+    DAY_TIME_FIELD_NUMBER: _ClassVar[int]
     generation: int
     game_tick: int
     self: SelfState
@@ -331,4 +332,5 @@ class WorldObservation(_message.Message):
     chat: _containers.RepeatedCompositeFieldContainer[PlayerChatMessage]
     chat_omitted: int
     hurt: HurtSource
-    def __init__(self_, generation: _Optional[int] = ..., game_tick: _Optional[int] = ..., self: _Optional[_Union[SelfState, _Mapping]] = ..., aim: _Optional[_Union[AimTarget, _Mapping]] = ..., inventory: _Optional[_Union[InventorySummary, _Mapping]] = ..., visible_entities: _Optional[_Iterable[_Union[VisibleEntity, _Mapping]]] = ..., mining: _Optional[_Union[MiningProgress, _Mapping]] = ..., gui: _Optional[_Union[GuiScreen, _Mapping]] = ..., chat: _Optional[_Iterable[_Union[PlayerChatMessage, _Mapping]]] = ..., chat_omitted: _Optional[int] = ..., hurt: _Optional[_Union[HurtSource, _Mapping]] = ...) -> None: ...
+    day_time: int
+    def __init__(self_, generation: _Optional[int] = ..., game_tick: _Optional[int] = ..., self: _Optional[_Union[SelfState, _Mapping]] = ..., aim: _Optional[_Union[AimTarget, _Mapping]] = ..., inventory: _Optional[_Union[InventorySummary, _Mapping]] = ..., visible_entities: _Optional[_Iterable[_Union[VisibleEntity, _Mapping]]] = ..., mining: _Optional[_Union[MiningProgress, _Mapping]] = ..., gui: _Optional[_Union[GuiScreen, _Mapping]] = ..., chat: _Optional[_Iterable[_Union[PlayerChatMessage, _Mapping]]] = ..., chat_omitted: _Optional[int] = ..., hurt: _Optional[_Union[HurtSource, _Mapping]] = ..., day_time: _Optional[int] = ...) -> None: ...

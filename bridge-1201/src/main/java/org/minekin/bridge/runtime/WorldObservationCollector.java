@@ -69,10 +69,14 @@ public final class WorldObservationCollector {
             return null;
         }
         long tick = Math.max(1L, client.world.getTime());
+        // The day clock is the sky's own phase, which `/time set` moves; `tick` is the
+        // world age, which it does not. Core bands its `time_of_day` name from this one.
+        long dayTime = Math.floorMod(client.world.getTimeOfDay(), 24_000L);
         WorldObservation.Builder view =
                 WorldObservation.newBuilder()
                         .setGeneration(generation)
                         .setGameTick(tick)
+                        .setDayTime(dayTime)
                         .setSelf(selfState(client, player))
                         .setInventory(inventory(player, tick))
                         .addAllVisibleEntities(visibleEntities(player))

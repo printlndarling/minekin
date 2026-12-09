@@ -1,4 +1,10 @@
-"""The day-cycle bands the mind and its answerer share."""
+"""The day-cycle bands the mind and its answerer share.
+
+The input is the client's day clock (`ClientWorld.getTimeOfDay()`, 0 to 23999),
+never the world age (`getTime()`): `/time set` moves the sky without moving the
+age, so a band computed from the age can name `day` in a world the server set
+to night.
+"""
 
 import pytest
 
@@ -25,12 +31,11 @@ def test_the_bands_meet_at_their_vanilla_ticks(tick: int, band: str) -> None:
     assert time_of_day(tick) == band
 
 
-def test_a_multi_day_clock_reads_by_its_time_of_day_and_not_its_age() -> None:
-    """`game_tick` counts from world creation; banding takes the day cycle's remainder, so the
-    fourth day's noon reads as noon instead of day-count arithmetic leaking into a band name."""
-    assert time_of_day(3 * 24_000 + 6_000) == "day"
-    assert time_of_day(7 * 24_000 + 15_000) == "night"
-    # The wrap: the same phase one day later is the same band.
+def test_a_day_clock_with_whole_days_added_reads_by_the_skys_own_wrap() -> None:
+    """The client's day clock is 0 to 23999; a caller that adds a whole cycle names the same
+    phase, and the band is the same band. This is the sky's wrap, not a licence to pass a
+    world age instead of the day clock."""
+    assert time_of_day(2 * 24_000 + 15_000) == "night"
     assert time_of_day(24_000 + 15_000) == time_of_day(15_000)
 
 

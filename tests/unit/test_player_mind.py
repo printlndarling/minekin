@@ -202,6 +202,7 @@ def drop(item_id: str = LOG, *, at: float = 1.0) -> EntityCandidate:
 def reading(
     *,
     tick: int = 100,
+    day_time: int | None = None,
     aim: AimTargetValue | None = None,
     items: tuple[tuple[int, str, int], ...] = (),
     entities: tuple[EntityCandidate, ...] = (),
@@ -217,6 +218,7 @@ def reading(
         visible_entities=entities,
         mining=None,
         gui=gui,
+        day_time=day_time,
     )
 
 
@@ -1741,7 +1743,7 @@ def test_the_ask_shows_the_counts_an_argument_has_to_be_chosen_from() -> None:
     provider = ScriptedProvider()
     ledger = CostLedger(run_cost_cap=CAP)
     mind = mind_for(provider, ledger, kin_id="kin-01", persona_seed="seed-9", goal=GOAL)
-    subject = reading(items=((0, LOG, 2), (1, PLANKS, 5)), entities=(drop(COAL),))
+    subject = reading(day_time=1_000, items=((0, LOG, 2), (1, PLANKS, 5)), entities=(drop(COAL),))
 
     mind.next_intent(subject)
 
@@ -2041,20 +2043,40 @@ def test_the_offer_lets_the_model_choose_what_a_rendered_body_means() -> None:
     assert intent.skill == "break_seen_block"
 
 
-def test_the_summary_names_the_time_of_day_from_the_world_clock() -> None:
+def test_the_summary_names_the_time_of_day_from_the_day_clock() -> None:
     """A threat that has never been seen and a night the clock will turn are both real parts of
     survival, and only one of them is visible in this reading — so the model-facing summary
-    carries the band name `time_of_day` beside the raw tick. The tick here is on day three:
-    the name comes from the day cycle's remainder, not from the world's age."""
+    carries the band name `time_of_day` beside the raw tick. The tick here is the world age on
+    day three; the band comes from the client's day clock, which says night."""
 
     provider = ScriptedProvider()
     mind = mind_for(provider, CostLedger(run_cost_cap=CAP), kin_id="kin-01", persona_seed="seed-9")
 
-    mind.next_intent(reading(tick=2 * 24_000 + 15_000))
+    mind.next_intent(reading(tick=2 * 24_000 + 15_000, day_time=15_000))
 
     summary = provider.requests[0].observation_summary
     assert summary["game_tick"] == 63_000
     assert summary["time_of_day"] == "night"
+
+
+def test_the_summary_does_not_band_the_world_age_as_a_day_clock() -> None:
+    """The defect this guards: a world set to night by `/time set` keeps its age small, so an
+    age-banded summary says `day` while the sky is night. Here the age alone would have read
+    `day`; the day clock says night, and the summary follows the day clock. A reading that
+    never reported a day clock gets no band, not one guessed from the age."""
+
+    provider = ScriptedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), kin_id="kin-01", persona_seed="seed-9")
+
+    mind.next_intent(reading(tick=4_225, day_time=14_000))
+    assert provider.requests[0].observation_summary["time_of_day"] == "night"
+
+    bare_provider = ScriptedProvider()
+    bare_mind = mind_for(
+        bare_provider, CostLedger(run_cost_cap=CAP), kin_id="kin-01", persona_seed="seed-9"
+    )
+    bare_mind.next_intent(reading(tick=15_000))
+    assert bare_provider.requests[0].observation_summary["time_of_day"] is None
 
 
 def test_a_session_with_no_milestone_asks_about_the_world_and_not_about_a_goal() -> None:

@@ -317,7 +317,12 @@ class Peer:
         )
 
     async def world_observation(
-        self, *, game_tick: int, generation: int = 1, yaw_degrees: float | None = None
+        self,
+        *,
+        game_tick: int,
+        generation: int = 1,
+        yaw_degrees: float | None = None,
+        day_time: int | None = None,
     ) -> None:
         """One recurring player-equivalent reading, as the wire carries it.
 
@@ -343,6 +348,8 @@ class Peer:
         )
         if yaw_degrees is not None:
             message.self.yaw_degrees = yaw_degrees
+        if day_time is not None:
+            message.day_time = day_time
         await write_frame(
             self.event_writer,
             envelope(
@@ -1018,7 +1025,7 @@ def test_the_run_document_keeps_the_store_ledger_of_recurring_readings(
         async def client() -> None:
             await _drive_to_playable(peer, machine)
             await peer.world_observation(game_tick=100)
-            await peer.world_observation(game_tick=110)
+            await peer.world_observation(game_tick=110, day_time=13_600)
             await peer.world_observation(game_tick=110)  # a replay, not a post-state
             await peer.world_observation(game_tick=120, yaw_degrees=270.0)  # incoherent
             await _wait_until(lambda: store.accepted_count == 2)
@@ -1040,6 +1047,7 @@ def test_the_run_document_keeps_the_store_ledger_of_recurring_readings(
             "stale_tick_dropped": 1,
             "newest_stale_tick": 110,
             "newest_admitted_tick": 110,
+            "newest_day_time": 13_600,
         }
         # The readings are acted on, so none of them is the runtime's 'ignored'
         # bucket — that bucket is for event types this build cannot handle at all.

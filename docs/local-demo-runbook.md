@@ -1775,3 +1775,19 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **同一次运行读出的时间缺陷**：服务端在第 5 秒执行 `Set the time to 14000`（服务端日志第 106 行），世界从此时起是夜里；观测里的 `game_tick` 却从 401 走到 4225，没有跳到 14000。桥取的是 `client.world.getTime()`，这是世界年龄，不是白天时钟。`daylight.time_of_day` 用世界年龄算时段，`time_of_day(4225)` 读作 `day`，所以这一发夜间运行里，模型摘要的 `time_of_day` 是 `day`；用同一时段设置的其他夜间运行同样如此。改法：桥另报 `client.world.getTimeOfDay()`（0 到 23999 的白天时钟），心智用白天时钟算时段；`game_tick` 仍用于读数的新旧和过期判断，意义不变。下一卡 `S4-TIME-OF-DAY-READS-THE-SKY-001`，见执行计划追加六十七。
 
 **按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥字节沿用既有候选，没有重新登记。受击中断的活体格、夜间庇护与战斗能力都未取得；时间缺陷的修复尚未落地，只用这一发的读数与服务端日志指认。
+
+## 六之七十七、白天时钟读天的时段：夜里运行文档的 newest_day_time 是 22214，模型理由写出 Night（2026-12-08 深夜，本机受控 1.20.1，run `00d53e46cb0b44328ec321a15ab76a11`）
+
+**背景**：六之七十六的运行里，服务端在第 5 秒把时间设为 14000，观测里的 `game_tick` 却从 401 走到 4225。桥取的是 `client.world.getTime()`（世界年龄），不是白天时钟；心智用世界年龄算 `time_of_day`，夜里写给模型的是 `day`。这一轮让桥另报 `client.world.getTimeOfDay()`，心智改用它，运行文档的 `world_observations` 新增 `newest_day_time`。
+
+**环境**：沿用六之七十六的候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002`、`MINEKIN_DOMAIN_TIME_PHASE="5:night"` 与 TLS 终止点，难度 normal，24 步上限、700 秒等待、费用上限 5000。桥 jar 重建两次同字节 `af0e9ffb…`、1,499,604 字节；源码树 `d0e4e67e…`；`recipe.py`、候选输入与 manifest 已同步。命令：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-day-clock.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000
+```
+
+**读数**：run `00d53e46…`，会话 `7ef110d8…`，server `run-17`。17 步、15 步 CONFIRMED、`stop_reason: CANCELLED`、`goal_met: false`、18 次模型调用、花费 544、额度拒绝 0。世界读数接纳 756 帧、拒收 0 帧、过期丢弃 0 帧，`newest_admitted_tick: 8667`、`newest_day_time: 22214`；服务端日志 07:41:47 `Set the time to 14000`，07:48:38 离开，全程没有死亡；停止回执 `asked: [158]`、`released: [158]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。第 1 步砍木、第 2 步拾取（`details.steps: 1`）、第 3 步合出 4 块木板、第 4 步合出工作台、第 5 步关界面、第 6、7 步转身、第 8 步把工作台选到手上、第 9 到 11 步转身、第 12 步移动 UNKNOWN（距目标 4.30 格，窗口用尽）、第 14 步再砍、第 15 步拾取 `INTERRUPTED / DECISION_PRECONDITION_CHANGED`（`invalidated_by: SKILL_PRECONDITION_CHANGED`）、第 16 步木板、第 17 步木棍；第 18 次模型调用在 3822 毫秒被危险结束，`outcome: cancelled`、`phase: cancelled`，运行按 `CANCELLED` 停下。第 13 步的模型理由逐字：`Night with hostiles at range; cheaply re-aim at the remembered crosshair cell to confirm whether the wood resource is still there before moving.`
+
+**判定**：时段的活体读数取得。`newest_day_time` 是 22214，落在夜里（13000 到 22999）；服务端在 14000 设的时间又在运行中自然走到 22214，和世界年龄 8667 是两个数。模型自己在第 13 步的理由里写出 Night，说明摘要里的时段已经是夜里。目标未达成，木镐没有合出，木棍刚合出；身体没有死亡，运行在第 18 次决策被取消后按名停下。
+
+**按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入，没有重新登记。白天时钟只是读数，不证明夜间生存；模型理由里的 Night 是模型自己的说法。下一步按队列推进战斗能力的活体读数，见执行计划追加六十八。

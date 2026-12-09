@@ -487,6 +487,11 @@ class WorldObservationValue:
     #: reading. `None` means the record says nothing fresh — never "nobody hurt
     #: the Kin".
     hurt: HurtSourceValue | None = None
+    #: The client's day clock (`ClientWorld.getTimeOfDay()`, 0 to 23999), a
+    #: different fact from `game_tick` (the world age): `/time set` moves the
+    #: sky without moving the age. `None` means the Bridge did not report it,
+    #: and no band may be guessed from the age in its place.
+    day_time: int | None = None
 
 
 def world_observation_violations(

@@ -107,7 +107,9 @@ class WorldObservationStore:
         not take, or it reported a tick the store had already seen. Each of those
         has its own number here, and a reader who sees `admitted: 0` with
         `stale_tick_dropped: 40` is reading a different failure from one who
-        sees both at zero.
+        sees both at zero. `newest_day_time` is the sky's own day clock on the newest
+        reading, kept beside the world age in `newest_admitted_tick`: `/time set` moves
+        one without the other, and a night run's record has to say which it was in.
         """
 
         reasons: dict[str, int] = {}
@@ -124,6 +126,7 @@ class WorldObservationStore:
             "stale_tick_dropped": self._stale_ticks,
             "newest_stale_tick": self._newest_stale_tick,
             "newest_admitted_tick": None if self._latest is None else self._latest.game_tick,
+            "newest_day_time": None if self._latest is None else self._latest.day_time,
         }
 
     def admit(self, value: WorldObservationValue, violations: Sequence[IntegrityViolation]) -> bool:

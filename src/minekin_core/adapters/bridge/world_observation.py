@@ -264,4 +264,5 @@ def decode_world_observation(
         chat=decode_chat(message.chat),
         chat_omitted=(int(message.chat_omitted) if message.HasField("chat_omitted") else 0),
         hurt=decode_hurt(message.hurt) if message.HasField("hurt") else None,
+        day_time=(int(message.day_time) if message.HasField("day_time") else None),
     )
