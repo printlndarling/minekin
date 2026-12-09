@@ -3280,13 +3280,14 @@ def positioned(
     z: float = 0.0,
     yaw: float | None = 0.0,
     pitch: float = 0.0,
+    health: float = 20.0,
     entities: tuple[EntityCandidate, ...] = (),
     aim: AimTargetValue | None = None,
 ) -> WorldObservationValue:
     return reading(
         tick=tick,
         state_value=SelfStateValue(
-            health=20.0,
+            health=health,
             max_health=20.0,
             food=20,
             saturation=5.0,
@@ -3502,6 +3503,142 @@ def test_retreat_keeps_moving_on_a_named_hold_with_nothing_in_sight() -> None:
         assert aims == []
         moves = [message for kind, message in sender.sent if kind == MOVE_INPUT_TYPE]
         assert [message.forward for message in moves] == [1.0, 0.0]  # type: ignore[attr-defined]
+
+    asyncio.run(scenario())
+
+
+# ---------------------------------------------------------------------------
+# A hit or a new close hostile ends the step in flight -- except the steps
+# whose whole point is that danger.
+# ---------------------------------------------------------------------------
+
+
+def test_damage_during_a_walk_ends_the_step_by_name_and_releases_the_key() -> None:
+    """The frame that lowers the health is already in the store while the walk holds.
+
+    The mind asked for a place, and a body taking damage on the way there is a fact
+    the step did not start with; the step ends on it rather than spending its window
+    first, and the forward key is released on the way out.
+    """
+
+    async def scenario() -> None:
+        bearing, _ = angle_to_degrees(dx=10.0, dy=0.0, dz=0.0)
+        store = store_with(positioned(tick=100, yaw=bearing))
+        skills, sender = skill_with(store)
+
+        async def hit() -> None:
+            await asyncio.sleep(0.05)
+            assert store.admit(positioned(tick=101, yaw=bearing, health=18.0), ())
+
+        hitter = asyncio.create_task(hit())
+        outcome = await perform_skill(
+            skills,
+            SkillCall(name="move_to", x=10.0, z=0.0),
+            authority=authority(),
+            timeout_ns=5_000_000_000,
+        )
+        await hitter
+
+        assert outcome.result is ActionResultClass.INTERRUPTED
+        assert outcome.reason == "DAMAGE_TAKEN"
+        assert outcome.post_tick == 101
+        moves = [message for kind, message in sender.sent if kind == MOVE_INPUT_TYPE]
+        assert [message.forward for message in moves] == [1.0, 0.0]  # type: ignore[attr-defined]
+
+    asyncio.run(scenario())
+
+
+def test_a_new_close_hostile_during_a_walk_ends_the_step_by_name() -> None:
+    """The same rule on the other reading: a hostile inside swing reach that the step
+    did not start with. The slime is in reach and in sight, and no hit has landed yet;
+    the step still ends, because the next frame is the mind's to read."""
+
+    async def scenario() -> None:
+        bearing, _ = angle_to_degrees(dx=10.0, dy=0.0, dz=0.0)
+        store = store_with(positioned(tick=100, yaw=bearing))
+        skills, _sender = skill_with(store)
+
+        async def slime_arrives() -> None:
+            await asyncio.sleep(0.05)
+            assert store.admit(
+                positioned(tick=101, yaw=bearing, entities=(slime_entity(tick=101, at=2.0),)),
+                (),
+            )
+
+        arrival = asyncio.create_task(slime_arrives())
+        outcome = await perform_skill(
+            skills,
+            SkillCall(name="move_to", x=10.0, z=0.0),
+            authority=authority(),
+            timeout_ns=5_000_000_000,
+        )
+        await arrival
+
+        assert outcome.result is ActionResultClass.INTERRUPTED
+        assert outcome.reason == "HOSTILE_CLOSED_IN"
+        assert outcome.post_tick == 101
+
+    asyncio.run(scenario())
+
+
+def test_a_hostile_already_in_reach_when_the_step_starts_does_not_end_it() -> None:
+    """Only a NEW close hostile counts. The same slime, still in reach on the next
+    frames, is the world the step was asked in -- not a reason to abandon the turn."""
+
+    async def scenario() -> None:
+        slime = slime_entity(tick=100, at=2.0)
+        store = store_with(positioned(tick=100, entities=(slime,)))
+        skills, sender = skill_with(store)
+        queued = [
+            positioned(tick=120, entities=(slime,)),
+            positioned(tick=140, yaw=90.0, entities=(slime,)),
+        ]
+
+        def answer(message_type: str) -> None:
+            if message_type == AIM_INPUT_TYPE and queued:
+                store.admit(queued.pop(0), ())
+
+        sender.on_send = answer
+        outcome = await perform_skill(
+            skills,
+            SkillCall(name="turn_to", yaw_degrees=90.0, pitch_degrees=0.0),
+            authority=authority(),
+            timeout_ns=5_000_000_000,
+        )
+
+        assert outcome.result is ActionResultClass.CONFIRMED
+
+    asyncio.run(scenario())
+
+
+def test_a_retreat_keeps_its_hold_through_damage_being_taken() -> None:
+    """The retreat is the answer to the danger, not a step the danger interrupts.
+
+    This is the same rule `_decision_invalidation` already keeps for retreat: the
+    frames after a confirmed step in the night runs showed it moving 13 to 16 blocks,
+    and a step that stopped on its own first hit would stand the body still exactly
+    where the hit landed.
+    """
+
+    async def scenario() -> None:
+        store = store_with(positioned(tick=100))
+        skills, _sender = skill_with(store)
+
+        async def hit() -> None:
+            await asyncio.sleep(0.1)
+            assert store.admit(positioned(tick=120, x=2.0, health=18.0), ())
+
+        hitter = asyncio.create_task(hit())
+        outcome = await perform_skill(
+            skills,
+            SkillCall(name="retreat", hold_seconds=0.5),
+            authority=authority(),
+            timeout_ns=10_000_000_000,
+        )
+        await hitter
+
+        assert outcome.result is ActionResultClass.CONFIRMED
+        assert outcome.details["moved_blocks"] == "2.00"
 
     asyncio.run(scenario())
 

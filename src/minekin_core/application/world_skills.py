@@ -77,6 +77,9 @@ from minekin_core.domain.control_vocabulary import (
 )
 from minekin_core.domain.danger_catalog import (
     ATTACK_REACH_BLOCKS,
+    DAMAGE_TAKEN,
+    HOSTILE_CLOSED_IN,
+    danger_reason,
     nearest_hostile,
 )
 from minekin_core.domain.ids import OpaqueId
@@ -810,6 +813,23 @@ class PlayerDied(RuntimeError):
         self.release_failed = False
 
 
+class DangerObserved(RuntimeError):
+    """A newer admitted reading ended this action before its own window did.
+
+    The same reading-level facts the model wait is cut on, applied to a step in
+    flight: the health fell, or a hostile came inside swing reach that was not
+    there when the step began. The word the reading carries is the reason the
+    outcome files, so the run says which fact ended the step rather than only
+    that something did.
+    """
+
+    def __init__(self, *, action_id: str, reason: str, game_tick: int) -> None:
+        super().__init__(reason)
+        self.action_id = action_id
+        self.reason = reason
+        self.game_tick = game_tick
+
+
 class SessionStopRequested(RuntimeError):
     """The operator asked this run to stop while an action was in flight.
 
@@ -865,14 +885,28 @@ class WorldSkills:
         #: every line inside it is still the mind's own choice.
         self._says_sent = 0
         self._body_start: ContextVar[int | None] = ContextVar("body_start", default=None)
+        #: The reading this attempt started on, when the step is one the danger
+        #: readings may end. `None` means the step is itself the answer to that
+        #: danger (a retreat or a fight) or no attempt is open.
+        self._danger_start: ContextVar[WorldObservationValue | None] = ContextVar(
+            "danger_start", default=None
+        )
 
     @asynccontextmanager
-    async def body_attempt(self) -> AsyncGenerator[None]:
-        """Scope an execution to the life observed at its start, including nested skills."""
+    async def body_attempt(self, *, interrupt_on_danger: bool = True) -> AsyncGenerator[None]:
+        """Scope an execution to the life and danger observed at its start.
+
+        Nested skills share the outer attempt's scopes: the body and the danger
+        belong to the step, not to the help it calls while carrying it out.
+        """
         token = self._body_start.set(self._observations.death_count)
+        danger_token = self._danger_start.set(
+            self._observations.latest if interrupt_on_danger else None
+        )
         try:
             yield
         finally:
+            self._danger_start.reset(danger_token)
             self._body_start.reset(token)
 
     def check_interruption(self, action_id: str) -> None:
@@ -893,6 +927,29 @@ class WorldSkills:
             tick = self._observations.last_death_tick
             assert tick is not None
             raise PlayerDied(action_id=action_id, game_tick=tick)
+
+    def check_danger(self, action_id: str) -> None:
+        """Raise when a newer reading shows danger this action did not start with.
+
+        A step in flight cannot weigh a hit against the work it is doing; the
+        deciding layer is where that judgement belongs. The facts are the model
+        wait's own (`danger_reason`), so a frame that would end a model wait also
+        ends a step: damage taken, or a hostile inside swing reach that was not
+        there when the step began. Death keeps its own name and is raised by
+        `check_interruption`, which every caller checks first. The attempt's start
+        reading is `None` for the steps whose whole point is answering danger —
+        a retreat is not interrupted by the hit it is walking away from.
+        """
+
+        baseline = self._danger_start.get()
+        if baseline is None:
+            return
+        latest = self._observations.latest
+        reason = danger_reason(baseline, latest)
+        if reason not in (DAMAGE_TAKEN, HOSTILE_CLOSED_IN):
+            return
+        assert latest is not None
+        raise DangerObserved(action_id=action_id, reason=reason, game_tick=latest.game_tick)
 
     @property
     def supports_respawn(self) -> bool:
@@ -2277,6 +2334,7 @@ class WorldSkills:
             if outcome is not None:
                 return outcome
             self.check_interruption(action_id)
+            self.check_danger(action_id)
             if loop.time() >= deadline:
                 return None
             await asyncio.sleep(0.05)
@@ -3535,7 +3593,10 @@ class WorldSkills:
 
         def observed(candidate: WorldObservationValue) -> bool:
             self.check_interruption(action_id)
-            return not candidate.self_state.alive or predicate(candidate)
+            if not candidate.self_state.alive:
+                return True
+            self.check_danger(action_id)
+            return predicate(candidate)
 
         post = await self._outlive_client(
             self._observations.wait_until(observed, timeout_s=remaining_ns / 1_000_000_000),

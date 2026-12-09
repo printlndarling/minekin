@@ -1582,6 +1582,49 @@ def test_session_ending_prevents_another_model_decision(moment: str, ending: str
     assert result.stop_detail == ("" if ending == "stop" else "-9")
 
 
+def test_a_step_ended_by_damage_returns_to_the_mind_for_the_next_choice() -> None:
+    """A hit inside the step is not the end of the turn: the step is filed under the
+    reading that ended it, and the next decision is the mind's again. Only the stop
+    and the body's death end the turn from here."""
+
+    requests: list[DecisionRequest] = []
+
+    class Provider:
+        def decide(
+            self, request: DecisionRequest, *, abort: Callable[[], bool] | None = None
+        ) -> Decision:
+            del abort
+            requests.append(request)
+            return Decision(
+                skill_id="turn_to",
+                reason="look",
+                intent_generation=request.intent_generation,
+                arguments={"yaw_degrees": 40.0, "pitch_degrees": 0.0},
+            )
+
+    stage = Stage(reading(), reading(tick=120), reading(tick=140))
+    hit = SkillOutcome(
+        result=ActionResultClass.INTERRUPTED,
+        reason="DAMAGE_TAKEN",
+        action_id="in-flight",
+        post_tick=120,
+    )
+    skills = TapeSkills(stage, {"turn_to": hit})
+    result = asyncio.run(
+        run_autonomous_loop(
+            mind=mind_for(Provider(), CostLedger(run_cost_cap=CAP), goal=None),
+            skills=skills,
+            observations=stage,
+            authority=AUTHORITY,
+            step_budget=2,
+        )
+    )
+
+    assert len(requests) == 2
+    assert [step.outcome.reason for step in result.steps] == ["DAMAGE_TAKEN", "DAMAGE_TAKEN"]
+    assert result.stop_reason == STEP_BUDGET_SPENT
+
+
 def test_an_interrupted_step_ends_the_turn_even_if_the_stop_signal_was_consumed() -> None:
     stage = Stage(reading(), reading(tick=120), reading(tick=140))
     stopped = SkillOutcome(

@@ -1729,3 +1729,17 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **第二次读数**：run `52ca8f61…`，会话 `50a1a7aa0dc44b58b8daf9fc560dd9c8`，server `run-11`。11 步、8 步 CONFIRMED、12 次调用、花费 113、额度拒绝 0、`goal_met: false`、`stop_reason: PLAYER_DEAD`。第 1 步砍橡木 CONFIRMED；第 2 步拾取 UNKNOWN/`COLLECT_AIM_NOT_CONFIRMED`；第 3 步转身 CONFIRMED。第 4、5、6、10、11 步都是本地后撤，`model_refusal: CANCELLED`，也就是说这五步之前的模型等待都被危险结束：第 4 步移动 1.99 格（没有可见敌人，靠生命值下降触发），第 5 步 13.72 格（`minecraft:skeleton`），第 6 步 16.12 格（没有可见敌人），第 10 步 14.84 格（没有可见敌人），第 11 步 UNKNOWN/`RETREAT_NOT_CONFIRMED`。第 7 步后撤被死亡打断；第 8 步模型选择重生并 CONFIRMED；第 9 步重生后的 3 秒时限错过，本地后撤移动 14.85 格。最后一次模型调用在 2016 毫秒时结束，最新读数已是死体，心智返回 HOLD，循环按 `PLAYER_DEAD` 停车。世界读数接纳 250 帧、拒收 0 帧、过期丢弃 0 帧；动作计数 ACCEPTED 13、STARTED 13、SUCCEEDED 3；停止回执 `asked: [153]`、`released: [153]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。
 
 **按实与不声明**：两次都是普通本地运行记录，不是封存证据。等待被危险结束、账本里的 `CANCELLED` 和取消触发的本地后撤是 Core 的读数；模型理由里的敌人是模型自己的说法。第二次的五次取消里，三次后撤移动 13 到 16 格，一次 1.99 格，一次未确认；身体仍然两次死亡，夜里能否活下来没有被证明。第一次还暴露一个明确的取舍：取消发生时界面开着，本地保护不关界面，运行以 `CANCELLED` 停下；要在这里加一个本地关界面需要另行决定，本卡没有加入。
+
+## 六之七十四、动作执行期间的受击中断：机制交付，夜间运行没有走到这条出口，另读到拾取的转向上限（2026-12-08，本机受控 1.20.1，run `c425f50400144d7385c98d8214c99f20`）
+
+**背景**：六之七十三把受击的检查接进模型等待，但采集、移动这些多秒动作自己的等待仍只看操作者停止和死亡。这一轮把同一个危险判断接到动作等待：开跑时记下当时的读数，之后每次经过读数都比较死亡、生命值下降和挥击距离内新增的敌对生物；命中 `DAMAGE_TAKEN` 或 `HOSTILE_CLOSED_IN` 时这一步按名字结束并回到心智选择。后撤与格斗不开这条新中断，因为这两步本身就是对危险的回答；死亡仍会结束它们。
+
+**环境**：沿用六之七十三的候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002`、`MINEKIN_DOMAIN_TIME_PHASE="5:night"` 与 TLS 终止点，难度 normal，24 步上限、700 秒等待、费用上限 5000。命令：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-damage-interrupts.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000
+```
+
+**读数**：run `c425f504…`，会话 `77f5f006…`，server `run-14`。24 步、20 步 CONFIRMED、`stop_reason: STEP_BUDGET_SPENT`、`goal_met: false`、24 次模型调用、花费 315、额度拒绝 0。世界读数接纳 472 帧、拒收 0 帧、过期丢弃 0 帧；动作计数 ACCEPTED 28、STARTED 16、SUCCEEDED 15，`actions_applied: 28`、`actions_refused: 0`；停止回执 `asked: [156]`、`released: [156]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。第 1 到 8 步由模型选出：砍木确认，两次拾取按 `COLLECT_AIM_NOT_CONFIRMED` 失败，移动和转身确认，再砍一块。第 9 步的采集在执行前被原有安全检查以 `DECISION_PRECONDITION_CHANGED` 取消，`details.invalidated_by: SAFETY_NEED_INCREASED`。第 10 到 18 步都是本地后撤，每步移动 4.27 到 17.05 格；第 19 步后撤被死亡打断；第 20 步模型选择重生并确认；第 21 到 24 步继续后撤，最后步数用完。整份运行文档里没有 `DAMAGE_TAKEN` 或 `HOSTILE_CLOSED_IN`。
+
+**按实与不声明**：这次没有读到新出口在活体上生效。受击要么发生在模型等待里，按六之七十三记 `CANCELLED`，要么发生在按设计豁免的后撤里；第 9 步的采集在执行前就被安全检查取消，没有进入动作执行期的检查。普通本地运行记录，不是封存证据；这条出口的活体验收没有取得。同一次运行还读到一处真实缺陷：第 2、4 步的拾取瞄准目标是 26.968 度，读数停在 20.000 度，相差 6.968 度，窗口用尽；客户端一条瞄准最多转 20 度，拾取的走向只发一次瞄准，没有重发，而退避和格斗已经用重发解决了同一件事。下一卡修这一处，见执行计划追加六十五。

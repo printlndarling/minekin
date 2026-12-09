@@ -41,7 +41,6 @@ from minekin_core.application.player_mind import (
     MindDecisionKind,
     MindIntent,
     PlayerMind,
-    danger_since,
     observation_ref,
     place_of_reading,
     safety_need,
@@ -56,6 +55,7 @@ from minekin_core.application.world_skills import (
     SessionStopRequested,
     WorldSkills,
 )
+from minekin_core.domain.danger_catalog import danger_since
 from minekin_core.domain.perception import WorldObservationValue
 from minekin_core.domain.world_actions import (
     ActionResultClass,

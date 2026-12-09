@@ -63,7 +63,9 @@ from minekin_core.application.world_skills import (
 )
 from minekin_core.domain.danger_catalog import (
     ATTACK_REACH_BLOCKS,
-    HOSTILE_ENTITY_TYPES,
+    DAMAGE_TAKEN,
+    DANGER_BODY_DEAD,
+    HOSTILE_CLOSED_IN,
     attackable_hostile,
     nearest_hostile,
 )
@@ -234,7 +236,7 @@ NO_FEASIBLE_SKILL: Final = "NO_FEASIBLE_SKILL"
 #: written and is refused by its own name — never answered with another slot or another item.
 SELECT_ITEM_NOT_IN_SLOT: Final = "SELECT_ITEM_NOT_IN_SLOT"
 
-PLAYER_DEAD: Final = "PLAYER_DEAD"
+PLAYER_DEAD: Final = DANGER_BODY_DEAD
 DECISION_PRECONDITION_CHANGED: Final = "DECISION_PRECONDITION_CHANGED"
 DECISION_FROM_MODEL: Final = "model"
 DECISION_FROM_LOCAL: Final = "local_reflection"
@@ -252,46 +254,6 @@ DECISION_FROM_LOCAL: Final = "local_reflection"
 #: run (`27ecd4f1…`) stopped on a hold because the respawn choice was cut at three
 #: seconds after the body died again before any step could run.
 RESPAWN_DECISION_TIMEOUT_MS: Final[int] = 3_000
-
-
-def _attackable_hostile_ids(reading: WorldObservationValue) -> frozenset[str]:
-    """The rendered hostiles a swing could reach, by the client's own identifiers."""
-
-    return frozenset(
-        entity.observation_id
-        for entity in rendered_entities(reading)
-        if entity.entity_type in HOSTILE_ENTITY_TYPES
-        and entity.line_of_sight
-        and math.hypot(entity.relative_x, entity.relative_z) <= ATTACK_REACH_BLOCKS
-    )
-
-
-def danger_since(
-    decided_on: WorldObservationValue | None,
-    latest: WorldObservationValue | None,
-) -> bool:
-    """Whether a newer reading shows danger the decision reading did not.
-
-    The watch the loop hands the provider while the model answers. A death transition is
-    the loop's own count; this function names the three reading-level facts: the body is
-    dead now, a health lower than the decision reading's, or a hostile inside swing reach
-    that was not already there. A hostile already on the decision reading is the model's
-    choice, not a reason to cut the wait, and a generation change is the loop's own
-    invalidation rather than danger. A dead decision reading returns False: the only step
-    a dead body can take is respawn, and no newer attack makes that less true.
-    """
-
-    if decided_on is None or latest is None:
-        return False
-    if latest.generation != decided_on.generation:
-        return False
-    if not decided_on.self_state.alive:
-        return False
-    if not latest.self_state.alive:
-        return True
-    if latest.self_state.health < decided_on.self_state.health:
-        return True
-    return bool(_attackable_hostile_ids(latest) - _attackable_hostile_ids(decided_on))
 
 
 #: Which refusal words mean which of §3's four attributions. Anything unlisted lands in
@@ -342,7 +304,15 @@ _ABSENT_REASONS: Final = frozenset(
 #: later answer) may name a different one, so excluding the whole skill would forbid the meal
 #: that is one reading away.
 _PRECONDITION_REROUTE: Final = (
-    frozenset({CRAFT_MATERIALS_MISSING, DECISION_PRECONDITION_CHANGED, PLAYER_DEAD})
+    frozenset(
+        {
+            CRAFT_MATERIALS_MISSING,
+            DECISION_PRECONDITION_CHANGED,
+            PLAYER_DEAD,
+            DAMAGE_TAKEN,
+            HOSTILE_CLOSED_IN,
+        }
+    )
     | CONSUME_REFUSAL_REASONS
 )
 _PRECONDITION_DEAD_END: Final = frozenset({CRAFT_GRID_TOO_SMALL, CRAFT_RECIPE_UNAVAILABLE})

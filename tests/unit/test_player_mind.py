@@ -36,6 +36,7 @@ from minekin_core.application.player_mind import (
     GOAL_ACHIEVED,
     NO_FEASIBLE_SKILL,
     NO_LATEST_OBSERVATION,
+    PLAYER_DEAD,
     RESPAWN_DECISION_TIMEOUT_MS,
     RETREAT_FLEE_SECONDS,
     RETRY_BUDGET_PER_SIGNATURE,
@@ -52,7 +53,6 @@ from minekin_core.application.player_mind import (
     craft_blocker,
     craft_options,
     crafting_grid_side,
-    danger_since,
     feasible_skill_ids,
     mind_for,
     needs_from,
@@ -64,6 +64,12 @@ from minekin_core.application.player_mind import (
     select_target,
     shortfalls,
     step_to_run,
+)
+from minekin_core.domain.danger_catalog import (
+    DAMAGE_TAKEN,
+    HOSTILE_CLOSED_IN,
+    danger_reason,
+    danger_since,
 )
 from minekin_core.domain.decision_policy import decision_policy_from_environment
 from minekin_core.domain.goal_spec import Milestone
@@ -2883,6 +2889,23 @@ def test_danger_since_names_death_health_drop_and_a_new_hostile_only() -> None:
     assert not danger_since(decided, reading(tick=120, entities=(slime(at=5.0),)))
     assert not danger_since(decided, reading(tick=120, entities=(slime(los=False),)))
     assert not danger_since(decided, reading(tick=120, entities=(pig(),)))
+
+
+def test_danger_reason_names_the_fact_danger_since_only_nods_at() -> None:
+    """A step in flight files which reading ended it, so the same comparison that
+    answers yes or no also says which fact it saw."""
+
+    decided = reading(tick=100)
+    assert danger_reason(decided, reading(tick=120)) == ""
+    assert (
+        danger_reason(decided, reading(tick=120, self_state=replace(state(), health=12)))
+        == DAMAGE_TAKEN
+    )
+    assert danger_reason(decided, reading(tick=120, entities=(slime(),))) == HOSTILE_CLOSED_IN
+    assert (
+        danger_reason(decided, reading(tick=120, self_state=replace(state(), alive=False)))
+        == PLAYER_DEAD
+    )
 
 
 def test_a_cancelled_answer_refreshes_to_the_newer_reading_and_takes_the_one_retreat() -> None:
