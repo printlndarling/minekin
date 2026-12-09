@@ -34,6 +34,7 @@ from minekin_core.application.world_skills import (
     CLIENT_EXITED,
     ActionAuthority,
     ClientProcessExited,
+    DangerObserved,
     PlayerDied,
     SessionStopRequested,
     SkillCall,
@@ -148,6 +149,16 @@ _KNOWN_KEYS: Final[dict[str, frozenset[str]]] = {
     name: frozenset((*required, *_DEFAULTED[name], *_ALTERNATIVES[name]))
     for name, required in _REQUIRED.items()
 }
+
+#: The steps whose whole point is answering the danger a hit would name. A retreat
+#: that stopped on the first hit it was walking away from would stand the body still
+#: exactly where the hit landed; the 2026-12-07 night runs measured these steps
+#: moving 13 to 16 blocks each before a death ended them, which is the one thing a
+#: danger read must not cut short. The same rule `_decision_invalidation` keeps for
+#: retreat, kept here for the fight: a swing exchange is not a step a health drop
+#: invalidates. Every other step ends on the reading; which step the mind takes
+#: next is still its own.
+_DANGER_ANSWERS: Final = frozenset({"retreat", "fight_back"})
 
 #: The stable token for a plan that names something which is not a skill. One
 #: word for both the parse-time refusal and the runtime outcome, so a search for
@@ -503,7 +514,7 @@ async def perform_skill(
         # name one when there was.
         return _client_exited_outcome(gone, "")
     try:
-        async with skills.body_attempt():
+        async with skills.body_attempt(interrupt_on_danger=call.name not in _DANGER_ANSWERS):
             outcome = await _dispatch(skills, call, authority=authority, timeout_ns=timeout_ns)
             skills.check_interruption(outcome.action_id)
             return outcome
@@ -519,6 +530,16 @@ async def perform_skill(
             action_id=interrupted.action_id,
             post_tick=interrupted.game_tick,
             details={"release_send_failed": "true"} if interrupted.release_failed else {},
+        )
+    except DangerObserved as danger:
+        # INTERRUPTED rather than UNKNOWN: the reading that ended the step has a
+        # name, and nothing about the command's side effect is being guessed. The
+        # word travels as the reason so the run says which fact stopped it.
+        return SkillOutcome(
+            result=ActionResultClass.INTERRUPTED,
+            reason=danger.reason,
+            action_id=danger.action_id,
+            post_tick=danger.game_tick,
         )
     except SessionStopRequested as stopped:
         # INTERRUPTED rather than UNKNOWN: the ask is an answer and it has a name.
