@@ -1043,8 +1043,10 @@ def test_damage_arriving_during_the_model_wait_ends_the_wait_and_runs_the_retrea
 
 def test_a_threat_already_on_the_decision_reading_does_not_cut_the_model_wait() -> None:
     """The watch reacts to danger the decision reading did not have. A hostile that was
-    already in reach when the model was asked is part of the question, not a reason to
-    throw the answer away: the model's choice runs."""
+    already in reach when the model was asked is part of the question, so the watch does
+    not throw the answer away: the model's choice runs. Local protection may now take a
+    retreat for that same hostile while the call is in flight; this call returns at once,
+    so here the answer reaches the loop unchanged."""
 
     zombie = EntityCandidate(
         observation_id="e-zombie",
@@ -2421,6 +2423,226 @@ def test_local_protection_acts_while_a_model_call_is_still_in_flight() -> None:
     assert result.steps[0].intent.source == "local_reflection"
     assert result.steps[1].intent.source == "model"
     assert result.steps[1].outcome.result is ActionResultClass.CONFIRMED
+
+
+def test_an_in_reach_hostile_moves_the_body_while_the_model_call_is_still_in_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The slow-answer design's second trigger: while the model thinks, a hostile a swing
+    could land on is a fact the body may answer even when the ask reading already carried
+    it. The first step of the wait may go at once; after a confirmed protection step the
+    next in-reach step waits one answer-window length, so the 20 ms poll cannot spend the
+    step budget in a row."""
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(autonomous_play, "monotonic", lambda: clock["now"])
+    ask = reading(health=16.0, entities=(ZOMBIE,))
+    stage = Stage(ask)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class GatedProvider:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            stage.current = reading(tick=130, health=16.0, entities=(ZOMBIE,))
+            self.started.set()
+            self.release.wait(timeout=5)
+            return _face_the_threat()
+
+    provider = GatedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), goal=None)
+
+    async def scenario() -> AutonomousRun:
+        loop_task = asyncio.create_task(
+            run_autonomous_loop(
+                mind=mind,
+                skills=skills,
+                observations=stage,
+                authority=AUTHORITY,
+                step_budget=3,
+                timeout_ns=DEFAULT_STEP_TIMEOUT_NS,
+            )
+        )
+        try:
+            for _ in range(200):
+                if provider.started.is_set() and skills.ran:
+                    break
+                await asyncio.sleep(0.01)
+            assert provider.started.is_set(), "the model call never started"
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "a hostile inside swing reach did not move the body during the call"
+            )
+            await asyncio.sleep(0.1)
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "a second in-reach step ran before one answer-window length had passed"
+            )
+            clock["now"] += autonomous_play.PROTECTION_STEP_INTERVAL_S + 0.5
+            for _ in range(200):
+                if len(skills.ran) >= 2:
+                    break
+                await asyncio.sleep(0.01)
+            assert [name for name, _ in skills.ran] == ["retreat", "retreat"], (
+                "the in-reach step did not resume after one answer-window length"
+            )
+            provider.release.set()
+            return await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            provider.release.set()
+
+    result = asyncio.run(scenario())
+
+    assert [name for name, _ in skills.ran] == ["retreat", "retreat", "turn_to"]
+    assert [step.intent.source for step in result.steps] == [
+        "local_reflection",
+        "local_reflection",
+        "model",
+    ]
+    assert result.steps[2].intent.model_refusal == ""
+
+
+def test_new_damage_still_takes_a_protection_step_inside_the_in_reach_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cadence spaces in-reach steps only. A health drop is a new fact and still buys
+    its step at once, with no window waited; the step budget still bounds the run."""
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(autonomous_play, "monotonic", lambda: clock["now"])
+    ask = reading(health=16.0, entities=(ZOMBIE,))
+    stage = Stage(ask)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class GatedProvider:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            stage.current = reading(tick=130, health=16.0, entities=(ZOMBIE,))
+            self.started.set()
+            self.release.wait(timeout=5)
+            return _face_the_threat()
+
+    provider = GatedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), goal=None)
+
+    async def scenario() -> AutonomousRun:
+        loop_task = asyncio.create_task(
+            run_autonomous_loop(
+                mind=mind,
+                skills=skills,
+                observations=stage,
+                authority=AUTHORITY,
+                step_budget=2,
+                timeout_ns=DEFAULT_STEP_TIMEOUT_NS,
+            )
+        )
+        try:
+            for _ in range(200):
+                if provider.started.is_set() and skills.ran:
+                    break
+                await asyncio.sleep(0.01)
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "the in-reach step did not go while the call was in flight"
+            )
+            stage.current = reading(tick=140, health=14.0, entities=(ZOMBIE,))
+            for _ in range(200):
+                if len(skills.ran) >= 2:
+                    break
+                await asyncio.sleep(0.01)
+            assert [name for name, _ in skills.ran] == ["retreat", "retreat"], (
+                "damage inside the interval was held back by the in-reach cadence"
+            )
+            provider.release.set()
+            return await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            provider.release.set()
+
+    result = asyncio.run(scenario())
+
+    assert result.stop_reason == STEP_BUDGET_SPENT
+    assert result.steps[1].intent.source == "local_reflection"
+
+
+def test_a_hostile_closing_into_reach_still_takes_a_step_inside_the_in_reach_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """New damage and a newly closed-in hostile keep their immediate step. A hostile in
+    threat range but outside swing reach when the model was asked is a new fact when it
+    arrives inside reach, and the cadence does not hold it back."""
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(autonomous_play, "monotonic", lambda: clock["now"])
+    far = replace(ZOMBIE, relative_x=5.0)
+    near = replace(ZOMBIE, relative_x=2.0)
+    ask = reading(health=16.0, entities=(far,))
+    stage = Stage(ask)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class GatedProvider:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            stage.current = reading(tick=130, health=16.0, entities=(far,))
+            self.started.set()
+            self.release.wait(timeout=5)
+            return _face_the_threat()
+
+    provider = GatedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), goal=None)
+
+    async def scenario() -> AutonomousRun:
+        loop_task = asyncio.create_task(
+            run_autonomous_loop(
+                mind=mind,
+                skills=skills,
+                observations=stage,
+                authority=AUTHORITY,
+                step_budget=2,
+                timeout_ns=DEFAULT_STEP_TIMEOUT_NS,
+            )
+        )
+        try:
+            for _ in range(200):
+                if provider.started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert provider.started.is_set(), "the model call never started"
+            await asyncio.sleep(0.1)
+            assert skills.ran == [], (
+                "a hostile outside swing reach was answered before it closed in"
+            )
+            stage.current = reading(tick=140, health=16.0, entities=(near,))
+            for _ in range(200):
+                if skills.ran:
+                    break
+                await asyncio.sleep(0.01)
+            assert skills.ran and skills.ran[0][0] == "retreat", (
+                "a hostile closing into reach was held back by the in-reach cadence"
+            )
+            provider.release.set()
+            return await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            provider.release.set()
+
+    result = asyncio.run(scenario())
+
+    assert result.steps[0].intent.source == "local_reflection"
+
+
+def test_the_in_reach_step_interval_is_one_answer_window() -> None:
+    """The design spaces in-reach steps by one answer-window length. The two values are
+    kept separate so tuning the window does not silently retime the body's protection;
+    this pin makes a deliberate change to either one visible."""
+
+    assert autonomous_play.PROTECTION_STEP_INTERVAL_S == autonomous_play.DANGER_ANSWER_WINDOW_S
 
 
 def test_a_refused_answer_after_a_protection_step_asks_again_instead_of_stopping(

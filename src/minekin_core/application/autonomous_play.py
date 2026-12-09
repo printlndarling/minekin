@@ -61,6 +61,7 @@ from minekin_core.application.world_skills import (
 from minekin_core.domain.danger_catalog import (
     DAMAGE_TAKEN,
     HOSTILE_CLOSED_IN,
+    attackable_hostile,
     danger_reason,
     hostiles_closed_in,
 )
@@ -117,6 +118,14 @@ PAUSE_POLL_S: Final = 0.2
 #: bound is the same scale as the respawn decision's shortened timeout, and it caps how
 #: long the body may stand still under attack while the model thinks.
 DANGER_ANSWER_WINDOW_S: Final = 3.0
+
+#: The shortest gap between two protection steps taken for a hostile that was already
+#: inside swing reach when the model was asked. Damage and a newly closed-in hostile
+#: still buy their step at once; this cadence only keeps the 20 ms poll from spending the
+#: step budget on one unchanged in-reach fact. The first such step of a wait may go at
+#: once. The value matches the answer window by design and is kept separate, so tuning
+#: one does not silently retime the other (`test_the_in_reach_step_interval_is_one_answer_window`).
+PROTECTION_STEP_INTERVAL_S: Final = 3.0
 
 #: How often the loop reads the newest observation while a model call is in flight. The
 #: worker thread is inside a socket wait; the loop's own question is whether the body now
@@ -675,9 +684,15 @@ async def run_autonomous_loop(
         # taken, a fresh respawn, or a hostile a swing could reach buys the same bounded
         # retreat the danger watch would have taken after the call returned; the step is
         # local, stays inside the same step budget, and is filed through the same post-step
-        # checks as a model's step. The answer that arrives afterwards still goes through
-        # the watch and the invalidation checks below.
+        # checks as a model's step. A hostile already inside reach when the model was asked
+        # counts too: the answer can outlive the body it is being asked for, and the four
+        # 2026-12-09 night runs left that fact waiting on the model every time. The first
+        # such step of a wait may go at once; after a confirmed protection step the next
+        # one waits `PROTECTION_STEP_INTERVAL_S`, while new damage and a newly closed-in
+        # hostile still trigger immediately. The answer that arrives afterwards still goes
+        # through the watch and the invalidation checks below.
         protection_steps = 0
+        last_protection_at: list[float | None] = [None]
         step_stop = None
         while not ask_task.done():
             await asyncio.sleep(PROTECTION_POLL_S)
@@ -705,15 +720,20 @@ async def run_autonomous_loop(
                 or latest_reading.generation != authority.generation
             ):
                 continue
-            if (
-                latest_reading.self_state.health >= reading.self_state.health
-                and not hostiles_closed_in(reading, latest_reading)
-            ):
-                # The protection answers a fact the ask reading did not have. A hostile
-                # already in reach when the model was asked is part of the question --
-                # whether to fight, leave or work past it is the judgement being asked
-                # for -- so it is not a reason for the body to move unasked.
-                continue
+            new_damage = latest_reading.self_state.health < reading.self_state.health
+            new_hostile = bool(hostiles_closed_in(reading, latest_reading))
+            if not new_damage and not new_hostile:
+                # The two new facts keep their immediate step. Everything else moves the
+                # body only for a hostile a swing could land on in the newest reading --
+                # including one the ask reading already carried, whose judgement the call
+                # may not survive to deliver. After a confirmed protection step that step
+                # waits one interval, so one unchanged in-reach fact cannot spend the
+                # budget at the poll cadence.
+                if attackable_hostile(latest_reading) is None:
+                    continue
+                since = last_protection_at[0]
+                if since is not None and monotonic() - since < PROTECTION_STEP_INTERVAL_S:
+                    continue
             protection = mind.protection_intent(latest_reading)
             if protection is None:
                 continue
@@ -742,8 +762,10 @@ async def run_autonomous_loop(
             if _protection_step_confirmed(steps):
                 # The step that was taken during the wait opens the same window a step
                 # taken after the wait would have opened: the damage it answered is now
-                # tolerated by the watch this call is still holding.
+                # tolerated by the watch this call is still holding. The same moment
+                # starts the gap before another in-reach step.
                 window_end[0] = monotonic() + DANGER_ANSWER_WINDOW_S
+                last_protection_at[0] = monotonic()
         intent = await ask_task
         if step_stop is not None:
             stop_reason, stop_detail = step_stop
