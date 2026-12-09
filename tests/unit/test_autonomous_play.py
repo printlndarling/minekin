@@ -12,6 +12,7 @@ never inferred from a missing credential.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -1189,7 +1190,9 @@ def test_a_hit_after_the_window_cuts_a_wait_the_first_hit_bought(
             assert abort() is False
             clock["now"] = 104.0
             stage.current = reading(tick=160, health=8.0)
-            assert abort() is True
+            # The provider's watch no longer ends the wait on a hit: the answer is
+            # delivered and the same fact refuses it at the boundary below.
+            assert abort() is False
             return _face_the_threat()
 
     mind = mind_for(TwoHitsProvider(), CostLedger(run_cost_cap=CAP), goal=None)
@@ -1618,8 +1621,10 @@ def test_a_terminal_mind_answer_is_rechecked_against_the_current_body(
         *,
         abort: Callable[[], bool] | None = None,
         latest: Callable[[], WorldObservationValue | None] | None = None,
+        provider_started: Callable[[], None] | None = None,
+        answer_watch: Callable[[], bool] | None = None,
     ) -> MindIntent:
-        del abort, latest
+        del abort, latest, provider_started, answer_watch
         self.observe(before)
         stage.advance()
         if change == "death_then_live":
@@ -2356,3 +2361,134 @@ def test_a_resume_that_cannot_restore_the_authorisation_ends_with_its_reason() -
     assert result.stop_detail == "LEASE_EXPIRED"
     assert result.steps == ()
     assert skills.ran == []
+
+
+def test_local_protection_acts_while_a_model_call_is_still_in_flight() -> None:
+    """The first call-recording night run: the successful calls took 7.1 to 23.9 seconds,
+    while the answer window is three. Waiting for the answer before the protection step is
+    what lost the choice, so the body takes the step while the call is still in flight and
+    the answer is judged against the newest reading when it arrives."""
+
+    far = replace(ZOMBIE, relative_x=4.5)
+    ask = reading(health=16.0, entities=(far,))
+    damage = reading(tick=130, health=15.0, entities=(far,))
+    stage = Stage(ask)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class GatedProvider:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            stage.current = damage
+            self.started.set()
+            self.release.wait(timeout=5)
+            return _face_the_threat()
+
+    provider = GatedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), goal=None)
+
+    async def scenario() -> AutonomousRun:
+        loop_task = asyncio.create_task(
+            run_autonomous_loop(
+                mind=mind,
+                skills=skills,
+                observations=stage,
+                authority=AUTHORITY,
+                step_budget=2,
+                timeout_ns=DEFAULT_STEP_TIMEOUT_NS,
+            )
+        )
+        try:
+            for _ in range(200):
+                if provider.started.is_set() and skills.ran:
+                    break
+                await asyncio.sleep(0.01)
+            assert provider.started.is_set(), "the model call never started"
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "local protection did not act while the model call was in flight"
+            )
+            provider.release.set()
+            return await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            provider.release.set()
+
+    result = asyncio.run(scenario())
+
+    assert [name for name, _ in skills.ran] == ["retreat", "turn_to"]
+    assert result.steps[0].intent.source == "local_reflection"
+    assert result.steps[1].intent.source == "model"
+    assert result.steps[1].outcome.result is ActionResultClass.CONFIRMED
+
+
+def test_a_refused_answer_after_a_protection_step_asks_again_instead_of_stopping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The call is allowed to finish while the body protects itself, and the answer is
+    judged when it arrives. When the Watch refuses it and the protection has already
+    moved the body, the run asks again: ending on CANCELLED would throw away the step
+    that kept the Kin alive. The refused answer keeps its choice in the document."""
+
+    monkeypatch.setattr(autonomous_play, "DANGER_ANSWER_WINDOW_S", -1.0)
+    ask = reading(health=16.0)
+    damage = reading(tick=120, health=15.0)
+    after_retreat = reading(tick=130, health=15.0)
+    after_answer = reading(tick=160, health=15.0)
+    stage = Stage(ask, after_retreat, after_answer)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class GatedProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request
+            self.calls += 1
+            if self.calls == 1:
+                stage.current = damage
+                self.started.set()
+                self.release.wait(timeout=5)
+            return _face_the_threat()
+
+    provider = GatedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), goal=None)
+
+    async def scenario() -> AutonomousRun:
+        loop_task = asyncio.create_task(
+            run_autonomous_loop(
+                mind=mind,
+                skills=skills,
+                observations=stage,
+                authority=AUTHORITY,
+                step_budget=2,
+                timeout_ns=DEFAULT_STEP_TIMEOUT_NS,
+            )
+        )
+        try:
+            for _ in range(200):
+                if provider.started.is_set() and skills.ran:
+                    break
+                await asyncio.sleep(0.01)
+            assert provider.started.is_set(), "the first model call never started"
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "local protection did not act while the model call was in flight"
+            )
+            provider.release.set()
+            return await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            provider.release.set()
+
+    result = asyncio.run(scenario())
+
+    assert [name for name, _ in skills.ran] == ["retreat", "turn_to"]
+    assert result.steps[0].intent.source == "local_reflection"
+    assert result.steps[1].intent.source == "model"
+    assert result.steps[1].outcome.result is ActionResultClass.CONFIRMED
+    mind_document = cast(dict[str, object], result.as_document()["mind"])
+    answers = cast(list[dict[str, object]], mind_document["recent_model_answers"])
+    assert [entry["outcome"] for entry in answers] == ["cancelled", "adopted"]
+    assert answers[0]["skill"] == "turn_to"

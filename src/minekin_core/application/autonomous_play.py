@@ -28,6 +28,7 @@ a real client and against a tape with the same lines of code.
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from time import monotonic
@@ -116,6 +117,12 @@ PAUSE_POLL_S: Final = 0.2
 #: bound is the same scale as the respawn decision's shortened timeout, and it caps how
 #: long the body may stand still under attack while the model thinks.
 DANGER_ANSWER_WINDOW_S: Final = 3.0
+
+#: How often the loop reads the newest observation while a model call is in flight. The
+#: worker thread is inside a socket wait; the loop's own question is whether the body now
+#: needs a protection step, and the answer has to be read before the call returns. This is
+#: a poll cadence, not a timeout on the call: the provider's own timeout still bounds it.
+PROTECTION_POLL_S: Final = 0.02
 
 
 class ObservationSource(Protocol):
@@ -537,11 +544,15 @@ async def run_autonomous_loop(
         # swing reach — are let pass and remembered. After it, a drop below the health
         # it already saw or a body outside the set it already saw ends the wait, so the
         # answer bought through a tolerated hit is still applied when it arrives late.
-        window_end = (
+        # A box rather than a value: a protection step taken while this call is in flight
+        # opens the window then, and the watch has to read that end, not the one measured
+        # before the wait began.
+        window_end: list[float | None] = [
             monotonic() + DANGER_ANSWER_WINDOW_S
             if _protection_step_confirmed(steps) or (reading is not None and screen_open(reading))
             else None
-        )
+        ]
+        window_open_at_ask = window_end[0] is not None
         window_floor: list[float | None] = [None]
         window_hostiles: list[frozenset[str]] = [frozenset()]
         window_tolerated: list[bool] = [False]
@@ -553,7 +564,7 @@ async def run_autonomous_loop(
         def danger(
             _reading: WorldObservationValue | None = reading,
             _death_count: int = death_count,
-            _window_end: float | None = window_end,
+            _window_end: list[float | None] = window_end,
             _floor: list[float | None] = window_floor,
             _hostiles: list[frozenset[str]] = window_hostiles,
             _tolerated: list[bool] = window_tolerated,
@@ -584,7 +595,7 @@ async def run_autonomous_loop(
                 return False
             if not latest_reading.self_state.alive:
                 return True
-            inside = _window_end is not None and monotonic() < _window_end
+            inside = _window_end[0] is not None and monotonic() < _window_end[0]
             closed_in = hostiles_closed_in(_reading, latest_reading)
             if closed_in:
                 if inside:
@@ -599,7 +610,7 @@ async def run_autonomous_loop(
                 return False
             if reason != DAMAGE_TAKEN:
                 return reason != ""
-            if _window_end is None:
+            if _window_end[0] is None:
                 return True
             health = latest_reading.self_state.health
             if inside:
@@ -612,13 +623,132 @@ async def run_autonomous_loop(
                 return True
             return health < floor
 
-        intent = await asyncio.to_thread(
-            mind.next_intent,
-            reading,
-            abort=danger,
-            latest=lambda: observations.latest,
+        answer_refused = [False]
+
+        def stop_waiting(
+            _reading: WorldObservationValue | None = reading,
+            _death_count: int = death_count,
+            _pause: PauseControl | None = pause,
+            _danger: Callable[[], bool] = danger,
+            _refused: list[bool] = answer_refused,
+        ) -> bool:
+            """The watch handed to the provider: has the run itself ended?
+
+            Terminal facts only. Damage, a hostile entering reach and a hit below the
+            floor no longer end the wait here: the answer is judged once it arrives, and
+            a wait that stopped on every hit would never produce the choice the body is
+            being protected for. Death, a gone body and the operator's pause still end
+            it. A danger fact seen while waiting is remembered, so the answer boundary
+            refuses the answer by the same watch.
+            """
+
+            if _pause is not None and _pause.requested:
+                return True
+            if observations.death_count != _death_count:
+                return True
+            latest_reading = observations.latest
+            if (
+                _reading is not None
+                and _reading.self_state.alive
+                and latest_reading is not None
+                and not latest_reading.self_state.alive
+            ):
+                # A death during the wait ends it; a dead body asking for respawn does
+                # not -- that is the only step it has, and no newer reading changes it.
+                return True
+            if _danger():
+                _refused[0] = True
+            return False
+
+        provider_started = threading.Event()
+        ask_task = asyncio.create_task(
+            asyncio.to_thread(
+                mind.next_intent,
+                reading,
+                abort=stop_waiting,
+                latest=lambda: observations.latest,
+                provider_started=provider_started.set,
+                answer_watch=lambda _refused=answer_refused: _refused[0],
+            )
         )
-        if window_end is not None:
+        # While the call is in flight the body is not waiting on it. Damage already being
+        # taken, a fresh respawn, or a hostile a swing could reach buys the same bounded
+        # retreat the danger watch would have taken after the call returned; the step is
+        # local, stays inside the same step budget, and is filed through the same post-step
+        # checks as a model's step. The answer that arrives afterwards still goes through
+        # the watch and the invalidation checks below.
+        protection_steps = 0
+        step_stop = None
+        while not ask_task.done():
+            await asyncio.sleep(PROTECTION_POLL_S)
+            if ask_task.done():
+                # The answer landed while this poll was sleeping. The answer boundary
+                # below is the place to judge it; a protection step taken now would be
+                # one the wait never needed.
+                break
+            if pause is not None and pause.requested:
+                # The operator asked for no action; the answer boundary below parks the
+                # loop, and a protection step taken now would be one more action.
+                continue
+            if not provider_started.is_set():
+                continue
+            if danger():
+                # The window's books and the refusal flag are kept by the same closure
+                # the answer boundary uses; the wait itself goes on.
+                answer_refused[0] = True
+            latest_reading = observations.latest
+            if (
+                reading is None
+                or latest_reading is None
+                or not latest_reading.self_state.alive
+                or observations.death_count != death_count
+                or latest_reading.generation != authority.generation
+            ):
+                continue
+            if (
+                latest_reading.self_state.health >= reading.self_state.health
+                and not hostiles_closed_in(reading, latest_reading)
+            ):
+                # The protection answers a fact the ask reading did not have. A hostile
+                # already in reach when the model was asked is part of the question --
+                # whether to fight, leave or work past it is the judgement being asked
+                # for -- so it is not a reason for the body to move unasked.
+                continue
+            protection = mind.protection_intent(latest_reading)
+            if protection is None:
+                continue
+            if protection_steps:
+                # The first protection step took the slot this iteration reserved for
+                # its action; every later one needs a slot of its own.
+                if spent >= step_budget:
+                    step_stop = (STEP_BUDGET_SPENT, "")
+                    break
+                spent += 1
+            protection_steps += 1
+            step_stop = await _take_step(
+                mind=mind,
+                skills=skills,
+                observations=observations,
+                authority=authority,
+                intent=protection,
+                before=latest_reading,
+                death_count=death_count,
+                timeout_ns=timeout_ns,
+                on_step=on_step,
+                steps=steps,
+            )
+            if step_stop is not None:
+                break
+            if _protection_step_confirmed(steps):
+                # The step that was taken during the wait opens the same window a step
+                # taken after the wait would have opened: the damage it answered is now
+                # tolerated by the watch this call is still holding.
+                window_end[0] = monotonic() + DANGER_ANSWER_WINDOW_S
+        intent = await ask_task
+        if step_stop is not None:
+            stop_reason, stop_detail = step_stop
+            break
+        if window_open_at_ask:
             window_calls += 1
             if window_tolerated[0]:
                 window_danger_calls += 1
@@ -665,6 +795,11 @@ async def run_autonomous_loop(
             elif current.generation != authority.generation:
                 stop_reason = DECISION_PRECONDITION_CHANGED
                 stop_detail = "WORLD_GENERATION_CHANGED"
+            elif intent.reason == "CANCELLED" and protection_steps > 0:
+                # The call was cut, but the body already took the step the cut was
+                # asking for and is still alive on a fresh reading. Ending the run here
+                # would throw away that step's point: ask again instead.
+                continue
             else:
                 stop_reason = intent.reason
             break
@@ -672,99 +807,28 @@ async def run_autonomous_loop(
         # intent already used, which is what makes a stalled world a named stop instead of a
         # retry loop that spends the mind's budget on one unchanged moment.
         asked_on = intent.observation_ref
-        try:
-            latest = observations.latest
-            invalidation = _decision_invalidation(
-                mind=mind,
-                intent=intent,
-                before=reading,
-                after=latest,
-                authority=authority,
-            )
-            if observations.death_count != death_count:
-                invalidation = PLAYER_DEAD
-            if invalidation:
-                # A remote decision can outlive the screen or bag it was asked about.
-                # Recheck the current offer without rejecting mere advancing ticks.
-                outcome = SkillOutcome(
-                    result=ActionResultClass.INTERRUPTED,
-                    reason=DECISION_PRECONDITION_CHANGED,
-                    action_id="",
-                    pre_tick=None if reading is None else reading.game_tick,
-                    post_tick=None if latest is None else latest.game_tick,
-                    details={"invalidated_by": invalidation},
-                )
-            else:
-                outcome = await perform_skill(
-                    skills,
-                    intent.plan.calls[0],
-                    authority=authority,
-                    timeout_ns=timeout_ns,
-                )
-        except (OSError, RuntimeError) as error:
-            stop_reason = CONTROL_CHANNEL_LOST
-            stop_detail = type(error).__name__
-            break
-        after = observations.latest
-        attribution = mind.record_result(intent, outcome, after)
-        result_ref = "" if after is None else observation_ref(after)
-        steps.append(
-            AutonomousStep(intent, outcome, attribution, result_ref, place_of_reading(after))
+        if protection_steps:
+            # The wait's own action already used this iteration's slot; an answer the loop
+            # goes on to act on is a second action and needs a slot of its own. A refused
+            # or invalidated answer still files a step, so the check stands before both.
+            if spent >= step_budget:
+                stop_reason = STEP_BUDGET_SPENT
+                break
+            spent += 1
+        step_stop = await _take_step(
+            mind=mind,
+            skills=skills,
+            observations=observations,
+            authority=authority,
+            intent=intent,
+            before=reading,
+            death_count=death_count,
+            timeout_ns=timeout_ns,
+            on_step=on_step,
+            steps=steps,
         )
-        if on_step is not None:
-            # Reported as it lands rather than when the run ends: the question a reader
-            # watching a long run asks is what the Kin is doing *now*, and the answer has
-            # to be on the ledger before the next step's reading replaces it.
-            await on_step(steps[-1])
-        # Reporting can yield to the reader. Keep the step's original result
-        # attribution, but conclude the run from the body's current observation.
-        current = observations.latest
-        mind.observe(current)
-        ending = _session_ending(skills)
-        if ending is not None:
-            stop_reason, stop_detail = ending
-            break
-        if outcome.reason == "SESSION_STOP_REQUESTED":
-            stop_reason = outcome.reason
-            break
-        if intent.skill == "respawn" and outcome.result is not ActionResultClass.CONFIRMED:
-            stop_reason = outcome.reason or "RESPAWN_NOT_CONFIRMED"
-            break
-        if outcome.reason == CLIENT_EXITED:
-            # The step is on the ledger with the exit code, and no step after it can be
-            # concluded either: the client that would have answered it is the process
-            # that just went. Spending the mind's budget asking a dead JVM for readings
-            # would look, on the document, like a mind that kept trying.
-            stop_reason = CLIENT_EXITED
-            stop_detail = outcome.details.get("exit_code", "")
-            break
-        if (
-            outcome.reason == PLAYER_DEAD
-            or observations.death_count != death_count
-            or (current is not None and not current.self_state.alive)
-        ):
-            stop_reason = PLAYER_DEAD
-            if (
-                current is not None
-                and not current.self_state.alive
-                and current.self_state.respawn_available is not None
-                and skills.supports_respawn
-                and intent.skill != "respawn"
-            ):
-                continue
-            break
-        if current is None:
-            stop_reason = NO_LATEST_OBSERVATION
-            break
-        if (
-            outcome.details.get("invalidated_by") == "WORLD_GENERATION_CHANGED"
-            or current.generation != authority.generation
-        ):
-            stop_reason = DECISION_PRECONDITION_CHANGED
-            stop_detail = "WORLD_GENERATION_CHANGED"
-            break
-        if mind.holds_goal(current) and not screen_open(current):
-            stop_reason = GOAL_HELD_IN_HAND
+        if step_stop is not None:
+            stop_reason, stop_detail = step_stop
             break
     return AutonomousRun(
         tuple(steps),
@@ -773,3 +837,112 @@ async def run_autonomous_loop(
         MappingProxyType(mind.as_document()),
         MappingProxyType({"calls": window_calls, "danger_tolerated": window_danger_calls}),
     )
+
+
+async def _take_step(
+    *,
+    mind: PlayerMind,
+    skills: WorldSkills,
+    observations: ObservationSource,
+    authority: ActionAuthority,
+    intent: MindIntent,
+    before: WorldObservationValue | None,
+    death_count: int,
+    timeout_ns: int,
+    on_step: Callable[[AutonomousStep], Awaitable[None]] | None,
+    steps: list[AutonomousStep],
+) -> tuple[str, str] | None:
+    """Perform one intent and file what the world said.
+
+    One road for the model's answer and for a protection step taken while that answer is
+    still in flight: both meet the same invalidation, produce the same ledger row, are
+    reported through the same `on_step`, and conclude the run on the same conditions.
+    `before` is the reading the intent was decided on, and `death_count` the run's count
+    when this turn began.
+
+    Returns the run's `(stop_reason, stop_detail)` when this step ends it, and `None`
+    when the loop should continue. The respawn continuation is a `None`: a dead body
+    with a respawn to take gets a fresh ask rather than an end.
+    """
+
+    try:
+        latest = observations.latest
+        invalidation = _decision_invalidation(
+            mind=mind,
+            intent=intent,
+            before=before,
+            after=latest,
+            authority=authority,
+        )
+        if observations.death_count != death_count:
+            invalidation = PLAYER_DEAD
+        if invalidation:
+            # A remote decision can outlive the screen or bag it was asked about.
+            # Recheck the current offer without rejecting mere advancing ticks.
+            outcome = SkillOutcome(
+                result=ActionResultClass.INTERRUPTED,
+                reason=DECISION_PRECONDITION_CHANGED,
+                action_id="",
+                pre_tick=None if before is None else before.game_tick,
+                post_tick=None if latest is None else latest.game_tick,
+                details={"invalidated_by": invalidation},
+            )
+        else:
+            outcome = await perform_skill(
+                skills,
+                intent.plan.calls[0],
+                authority=authority,
+                timeout_ns=timeout_ns,
+            )
+    except (OSError, RuntimeError) as error:
+        return CONTROL_CHANNEL_LOST, type(error).__name__
+    after = observations.latest
+    attribution = mind.record_result(intent, outcome, after)
+    result_ref = "" if after is None else observation_ref(after)
+    steps.append(AutonomousStep(intent, outcome, attribution, result_ref, place_of_reading(after)))
+    if on_step is not None:
+        # Reported as it lands rather than when the run ends: the question a reader
+        # watching a long run asks is what the Kin is doing *now*, and the answer has
+        # to be on the ledger before the next step's reading replaces it.
+        await on_step(steps[-1])
+    # Reporting can yield to the reader. Keep the step's original result
+    # attribution, but conclude the run from the body's current observation.
+    current = observations.latest
+    mind.observe(current)
+    ending = _session_ending(skills)
+    if ending is not None:
+        return ending
+    if outcome.reason == "SESSION_STOP_REQUESTED":
+        return outcome.reason, ""
+    if intent.skill == "respawn" and outcome.result is not ActionResultClass.CONFIRMED:
+        return outcome.reason or "RESPAWN_NOT_CONFIRMED", ""
+    if outcome.reason == CLIENT_EXITED:
+        # The step is on the ledger with the exit code, and no step after it can be
+        # concluded either: the client that would have answered it is the process
+        # that just went. Spending the mind's budget asking a dead JVM for readings
+        # would look, on the document, like a mind that kept trying.
+        return CLIENT_EXITED, str(outcome.details.get("exit_code", ""))
+    if (
+        outcome.reason == PLAYER_DEAD
+        or observations.death_count != death_count
+        or (current is not None and not current.self_state.alive)
+    ):
+        if (
+            current is not None
+            and not current.self_state.alive
+            and current.self_state.respawn_available is not None
+            and skills.supports_respawn
+            and intent.skill != "respawn"
+        ):
+            return None
+        return PLAYER_DEAD, ""
+    if current is None:
+        return NO_LATEST_OBSERVATION, ""
+    if (
+        outcome.details.get("invalidated_by") == "WORLD_GENERATION_CHANGED"
+        or current.generation != authority.generation
+    ):
+        return DECISION_PRECONDITION_CHANGED, "WORLD_GENERATION_CHANGED"
+    if mind.holds_goal(current) and not screen_open(current):
+        return GOAL_HELD_IN_HAND, ""
+    return None
