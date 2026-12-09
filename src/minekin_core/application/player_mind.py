@@ -62,6 +62,7 @@ from minekin_core.application.world_skills import (
     RETREAT_FLEE_SECONDS,
     SkillCall,
 )
+from minekin_core.domain.commitment import MAX_COMMITMENT_CHARS
 from minekin_core.domain.danger_catalog import (
     ATTACK_REACH_BLOCKS,
     DAMAGE_TAKEN,
@@ -446,6 +447,42 @@ RECENT_MODEL_CALLS_LIMIT: Final = 32
 #: kept here -- adopted, refused by name, or cancelled -- bounded like the call tail, with
 #: the ones dropped off the front counted in `model_answers_omitted`.
 RECENT_MODEL_ANSWERS_LIMIT: Final = 32
+
+#: Text budget for one field of a suggestion on the answer record, and how many of its
+#: fields are kept. The suggestion already passed `domain.model_access`'s redaction and
+#: echo budget; this is the document's own, smaller budget, so a producer that skipped
+#: that road still cannot grow the record past it. A field is clipped, never dropped:
+#: the record is how an answer that proposed something can be named later, and judging
+#: whether it may come true belongs to the session layer, not to this list.
+_RECORDED_SUGGESTION_CHARS: Final = MAX_COMMITMENT_CHARS
+_RECORDED_SUGGESTION_KEYS: Final = 8
+
+
+def _suggestion_as_recorded(value: object) -> object:
+    """The commitment or close an answer attached, as the run document keeps it.
+
+    The suggestion reached the answer already redacted and bounded for the road; this is
+    the document's own budget, so a producer that skipped that road cannot grow it. Text
+    is clipped with the reader's ellipsis, a mapping keeps its first fields, and a value
+    of another shape is carried as it read. Nothing here judges the suggestion: the
+    record must still show the field the session layer refused, by the same name.
+    """
+
+    if isinstance(value, str):
+        return _recorded_text(value)
+    if not isinstance(value, Mapping):
+        return value
+    fields = cast("Mapping[str, Any]", value)
+    echo: dict[str, object] = {}
+    for key, item in list(fields.items())[:_RECORDED_SUGGESTION_KEYS]:
+        echo[str(key)[:64]] = _recorded_text(item) if isinstance(item, str) else item
+    return echo
+
+
+def _recorded_text(text: str) -> str:
+    if len(text) <= _RECORDED_SUGGESTION_CHARS:
+        return text
+    return text[: _RECORDED_SUGGESTION_CHARS - 1] + "…"
 
 
 def place_of_reading(reading: WorldObservationValue | None) -> dict[str, int] | None:
@@ -2297,7 +2334,10 @@ class PlayerMind:
         starts as `considered`; the judgement below settles it to `adopted`, `refused`
         (with the refusal's name) or `cancelled` (the danger watch got there first). A
         cancelled answer has no step, so this entry is the only place its choice survives.
-        The list is bounded; the entries dropped off its front are counted, not lost.
+        A commitment or close the answer attached is kept too, bounded and unjudged, so
+        the generation behind a later ledger revision can be named; the fields appear
+        only when one was read. The list is bounded; the entries dropped off its front
+        are counted, not lost.
         """
 
         entry: dict[str, object] = {
@@ -2307,6 +2347,10 @@ class PlayerMind:
             "intent_generation": answer.intent_generation,
             "outcome": "considered",
         }
+        if answer.commitment is not None:
+            entry["commitment"] = _suggestion_as_recorded(answer.commitment)
+        if answer.close_commitment is not None:
+            entry["close_commitment"] = _suggestion_as_recorded(answer.close_commitment)
         self.recent_model_answers.append(entry)
         overflow = len(self.recent_model_answers) - RECENT_MODEL_ANSWERS_LIMIT
         if overflow > 0:
