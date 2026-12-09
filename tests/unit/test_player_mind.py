@@ -4147,6 +4147,86 @@ def test_the_recent_model_call_list_keeps_the_newest_and_counts_the_rest() -> No
     assert document["model_calls_omitted"] == total - RECENT_MODEL_CALLS_LIMIT
 
 
+def test_the_document_carries_the_model_answers_and_what_was_done_with_them() -> None:
+    """A call record says the call happened; it cannot say what the model wanted. Every
+    answer that arrives is kept with its skill, arguments and reason, and settled to
+    adopted or refused by name -- so an answer that never became a step still shows the
+    choice that was made."""
+
+    mind, _ = mind_with(
+        Decision(
+            skill_id="turn_to",
+            reason="face it",
+            intent_generation=1,
+            arguments={"yaw_degrees": 0.0, "pitch_degrees": 30.0},
+        ),
+        Decision(skill_id="craft_take_result", reason="make it", intent_generation=2),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    first = mind.next_intent(reading())
+    second = mind.next_intent(reading(items=((0, PLANKS, 3), (1, STICK, 2))))
+
+    assert first.kind is MindDecisionKind.INTENT
+    assert second.kind is MindDecisionKind.HOLD
+    document = mind.as_document()
+    answers = cast(list[dict[str, object]], document["recent_model_answers"])
+    assert [entry["skill"] for entry in answers] == ["turn_to", "craft_take_result"]
+    assert [entry["outcome"] for entry in answers] == ["adopted", "refused"]
+    assert answers[0]["reason"] == "face it"
+    assert answers[1]["refusal"] == "DECISION_OUT_OF_BOUNDS"
+    assert document["model_answers_omitted"] == 0
+
+
+def test_a_cancelled_model_answer_survives_in_the_document_with_its_skill() -> None:
+    """The danger watch discards the answer, not the question. The document keeps what the
+    model asked for and files it as cancelled, so a run where the call was cut is not left
+    inferring the choice from a call count."""
+
+    mind, _ = mind_with(
+        Decision(
+            skill_id="turn_to",
+            reason="face it",
+            intent_generation=1,
+            arguments={"yaw_degrees": 0.0, "pitch_degrees": 30.0},
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    intent = mind.next_intent(reading(), abort=lambda: True)
+
+    assert intent.kind is MindDecisionKind.HOLD
+    answers = cast(list[dict[str, object]], mind.as_document()["recent_model_answers"])
+    assert answers[0]["skill"] == "turn_to"
+    assert answers[0]["outcome"] == "cancelled"
+    assert answers[0]["refusal"] == "CANCELLED"
+
+
+def test_the_model_answer_list_keeps_the_newest_and_counts_the_rest() -> None:
+    """The answer list is a bounded tail, not a full transcript: the newest answers stay
+    and the ones dropped off the front are counted."""
+
+    from minekin_core.application.player_mind import RECENT_MODEL_ANSWERS_LIMIT
+
+    total = RECENT_MODEL_ANSWERS_LIMIT + 8
+    mind, _ = mind_with(
+        *(
+            Decision(skill_id="turn_to", reason="face it", intent_generation=generation)
+            for generation in range(1, total + 1)
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+    for _ in range(total):
+        assert mind.next_intent(reading()).kind is MindDecisionKind.INTENT
+
+    document = mind.as_document()
+    answers = cast(list[dict[str, object]], document["recent_model_answers"])
+    assert len(answers) == RECENT_MODEL_ANSWERS_LIMIT
+    assert answers[0]["intent_generation"] == total - RECENT_MODEL_ANSWERS_LIMIT + 1
+    assert answers[-1]["intent_generation"] == total
+    assert document["model_answers_omitted"] == total - RECENT_MODEL_ANSWERS_LIMIT
+
+
 # ------------------------------------------------------- the place spoor and the move_to offer
 
 

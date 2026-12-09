@@ -45,10 +45,11 @@ dashboard can mistake a deterministic order for a model.
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Final, Protocol, cast
+from typing import Any, Final, Protocol, cast
 
 from minekin_core.application.skill_plan import (
     SKILL_ARGUMENT_MISSING,
@@ -437,6 +438,14 @@ RECENT_PLACES_LIMIT: Final = 4
 #: stretch of asking without turning the document into an unbounded call log; older calls
 #: are counted in `model_calls_omitted`.
 RECENT_MODEL_CALLS_LIMIT: Final = 32
+
+#: How many of the run's model answers the document carries in full. A call record says the
+#: call happened and how it ended; it cannot say what the model wanted to do. The danger
+#: watch turns a delivered answer into a cancellation, so without this list the choice the
+#: model made under danger is only inferable from a call count. Every answer that arrives is
+#: kept here -- adopted, refused by name, or cancelled -- bounded like the call tail, with
+#: the ones dropped off the front counted in `model_answers_omitted`.
+RECENT_MODEL_ANSWERS_LIMIT: Final = 32
 
 
 def place_of_reading(reading: WorldObservationValue | None) -> dict[str, int] | None:
@@ -1361,9 +1370,12 @@ class MindIntent:
 class PlayerMind:
     """The smallest thing that can want a product and be told it does not have it.
 
-    Mutable and single-threaded by design: this is one Kin's running state — the milestone, the
-    generation it is on, which skills have spent their retries — read by exactly one session loop.
-    Nothing about the world is cached here beyond the one reading an intent was built on;
+    Mutable and owned by one session, but no longer touched by one thread: the provider call
+    runs on a worker thread while the loop keeps the body alive, so the running state — the
+    milestone, the generation, the retry books — is guarded by `_lock`. The lock is released
+    for the provider call itself, which is the whole point: the loop takes protection steps
+    against the newest reading while the answer is still being produced. Nothing about the
+    world is cached here beyond the one reading an intent was built on;
     `WorldObservationStore` stays the only judge of what things look like.
 
     `goal` is supplied, not assumed: whoever builds the mind says what the Kin is working toward,
@@ -1460,6 +1472,19 @@ class PlayerMind:
     recent_places: list[dict[str, object]] = field(
         default_factory=list[dict[str, object]], init=False
     )
+    #: The run's answers as the model gave them, newest last: the skill, the arguments, the
+    #: reason, and what this side did with it. An answer that never became a step is still
+    #: a choice that was made, and this is where a reader can see it.
+    recent_model_answers: list[dict[str, object]] = field(
+        default_factory=list[dict[str, object]], init=False
+    )
+    model_answers_omitted: int = field(default=0, init=False)
+    #: Guards the state a worker thread and the loop both touch. `next_intent` holds it
+    #: while it builds the request and while it judges the answer, and releases it across
+    #: the provider call; `protection_intent`, `observe` and `record_result` take it for
+    #: their own short stretches. An RLock because `observe` is called from inside the
+    #: other two.
+    _lock: Any = field(default_factory=threading.RLock, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.persona is not None and self.persona.kin_id != self.kin_id:
@@ -1779,6 +1804,8 @@ class PlayerMind:
         *,
         abort: Callable[[], bool] | None = None,
         latest: Callable[[], WorldObservationValue | None] | None = None,
+        provider_started: Callable[[], None] | None = None,
+        answer_watch: Callable[[], bool] | None = None,
     ) -> MindIntent:
         """Ask — of the model, or of the reflection below — what to do about this reading.
 
@@ -1793,7 +1820,40 @@ class PlayerMind:
         `CANCELLED`. `latest` reads the newest observation so the local protection can be built
         on the reading that raised the danger, not the one the model was asked about. Without
         either keyword this is the one-reading call it always was.
+
+        `provider_started` is the loop's signal that the request is built and the wait has
+        begun — the moment the lock is about to be released and the body may take its own
+        steps. The lock is held while the request is built and while the answer is judged,
+        and released only across the provider call, so `protection_intent` can act without
+        the ask's state being half-written.
+
+        `answer_watch` is the loop's danger watch, asked once the answer has arrived. The
+        provider's `abort` no longer is that watch while the body protects itself: a call
+        that stopped on every hit would never produce the choice the loop is protecting
+        the body for. The call is allowed to finish, and the same three facts -- death, a
+        new hostile in reach, a hit below the remembered floor -- turn the delivered
+        answer into the named cancellation here, before it can reach the world.
         """
+
+        with self._lock:
+            return self._next_intent_locked(
+                reading,
+                abort=abort,
+                latest=latest,
+                provider_started=provider_started,
+                answer_watch=answer_watch,
+            )
+
+    def _next_intent_locked(
+        self,
+        reading: WorldObservationValue | None,
+        *,
+        abort: Callable[[], bool] | None,
+        latest: Callable[[], WorldObservationValue | None] | None,
+        provider_started: Callable[[], None] | None,
+        answer_watch: Callable[[], bool] | None,
+    ) -> MindIntent:
+        """`next_intent` with the mind's lock held; the provider wait releases it."""
 
         self.observe(reading)
         if reading is None:
@@ -1894,6 +1954,7 @@ class PlayerMind:
             return intent
 
         self.intent_generation += 1
+        generation = self.intent_generation
         summary = observation_summary(
             self.goal,
             reading,
@@ -2045,7 +2106,7 @@ class PlayerMind:
             actor_context=actor_context,
             actor_beliefs=actor_beliefs,
             budget_remaining_micro=self.ledger.remaining(),
-            intent_generation=self.intent_generation,
+            intent_generation=generation,
             timeout_ms=(
                 RESPAWN_DECISION_TIMEOUT_MS
                 if self.just_respawned and reading.self_state.alive
@@ -2061,6 +2122,7 @@ class PlayerMind:
         needs = self._needs(reading)
         skill: str = ""
         source: str = ""
+        answer_entry: dict[str, object] | None = None
         if self.policy is DecisionPolicy.RULES:
             # The explicitly selected rule strategy: the order in `_reflect` is the decider
             # and the provider is never consulted, so no model call is spent or recorded.
@@ -2070,14 +2132,18 @@ class PlayerMind:
             source = DECISION_FROM_LOCAL
             arguments = self._rule_arguments(skill, reading)
         else:
-            answer = (
-                self.provider.decide(request)
-                if abort is None
-                else self.provider.decide(request, abort=abort)
-            )
+            if provider_started is not None:
+                provider_started()
+            answer = self._decide_while_the_body_acts(request, abort)
+            answer_entry = self._note_model_answer(answer) if isinstance(answer, Decision) else None
             danger_now = abort is not None and abort()
+            if not danger_now and answer_watch is not None:
+                danger_now = answer_watch()
             if danger_now and isinstance(answer, Decision):
                 # A provider that ignored the watch cannot get a dangerous answer applied.
+                if answer_entry is not None:
+                    answer_entry["outcome"] = "cancelled"
+                    answer_entry["refusal"] = UnavailableReason.CANCELLED.value
                 answer = ModelUnavailable(UnavailableReason.CANCELLED)
             cancelled = isinstance(answer, ModelUnavailable) and (
                 answer.reason is UnavailableReason.CANCELLED
@@ -2116,6 +2182,10 @@ class PlayerMind:
             else:
                 refusal = answer.reason.value
             self.last_model_refusal = refusal
+            if answer_entry is not None and answer_entry.get("outcome") == "considered":
+                answer_entry["outcome"] = "adopted" if skill else "refused"
+                if not skill:
+                    answer_entry["refusal"] = refusal
             if not skill:
                 # The deciding layer was asked and did not answer with something this side
                 # can run. No ordinary behaviour is substituted for its choice -- that would
@@ -2164,6 +2234,9 @@ class PlayerMind:
             if self.policy is DecisionPolicy.MODEL:
                 # The reason a model's ask could not become a command goes back beside the
                 # refusal, so the document says which decision met which obstacle.
+                if answer_entry is not None and answer_entry.get("outcome") == "adopted":
+                    answer_entry["outcome"] = "refused"
+                    answer_entry["refusal"] = refusal or built_reason
                 self.last_precondition = built_reason
                 self.last_model_refusal = refusal or built_reason
                 return self._hold(built_reason, reading, model_refusal=refusal or built_reason)
@@ -2178,7 +2251,7 @@ class PlayerMind:
             plan=plan,
             reason=reason or built_reason,
             source=source,
-            intent_generation=self.intent_generation,
+            intent_generation=generation,
             observation_ref=observation_ref(reading),
             survival_phase=self._survival_phase(reading),
             model_refusal=refusal,
@@ -2196,6 +2269,94 @@ class PlayerMind:
         )
         self.last_intent = intent
         return intent
+
+    def _decide_while_the_body_acts(
+        self, request: DecisionRequest, abort: Callable[[], bool] | None
+    ) -> Decision | ModelUnavailable:
+        """Ask the provider with the mind's lock released.
+
+        The call is a socket round-trip that can take a provider's whole timeout. The loop
+        keeps the body alive during that wait and its protection steps read and write this
+        same state; holding the lock across the call would turn the concurrency into a name
+        for nothing. The caller entered with the lock held once, and this leaves it held
+        once, so the judgement that follows is back under the same guard as the request.
+        """
+
+        self._lock.release()
+        try:
+            if abort is None:
+                return self.provider.decide(request)
+            return self.provider.decide(request, abort=abort)
+        finally:
+            self._lock.acquire()
+
+    def _note_model_answer(self, answer: Decision) -> dict[str, object]:
+        """File what the model asked for, before this side decides what to do with it.
+
+        The entry travels with the answer's own words -- skill, arguments, reason -- and
+        starts as `considered`; the judgement below settles it to `adopted`, `refused`
+        (with the refusal's name) or `cancelled` (the danger watch got there first). A
+        cancelled answer has no step, so this entry is the only place its choice survives.
+        The list is bounded; the entries dropped off its front are counted, not lost.
+        """
+
+        entry: dict[str, object] = {
+            "skill": answer.skill_id,
+            "arguments": dict(answer.arguments),
+            "reason": answer.reason[:MAX_REASON_CHARS],
+            "intent_generation": answer.intent_generation,
+            "outcome": "considered",
+        }
+        self.recent_model_answers.append(entry)
+        overflow = len(self.recent_model_answers) - RECENT_MODEL_ANSWERS_LIMIT
+        if overflow > 0:
+            del self.recent_model_answers[:overflow]
+            self.model_answers_omitted += overflow
+        return entry
+
+    def protection_intent(self, reading: WorldObservationValue | None) -> MindIntent | None:
+        """One local protection step for the loop to take while the model is still thinking.
+
+        This is the step `next_intent` takes when the danger watch cuts a call, exposed to
+        the loop so the body can take it before the call returns instead of after. The row
+        is the same one: the newest reading's offer plus `retreat`, and only the imminent
+        causes — damage already taken, a fresh respawn, or a hostile a swing could reach.
+        The body stays the loop's to drive; this builds the intent and never performs it.
+
+        Returns `None` when this reading asks for no local step. The lock is taken without
+        waiting: the worker thread holds it while it builds or judges a model answer, and
+        blocking the loop's thread there would stop the observation stream the step exists
+        to read. A skipped poll simply asks again at the next one.
+        """
+
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            if reading is None:
+                return None
+            self.observe(reading)
+            feasible = self._protection_feasible(reading)
+            skill = self._imminent_protection(feasible, reading)
+            if skill is None:
+                return None
+            plan, reason, honoured = self._call_for(skill, reading, {})
+            if plan is None:
+                return None
+            self.intent_generation += 1
+            intent = MindIntent(
+                kind=MindDecisionKind.INTENT,
+                plan=plan,
+                reason=reason,
+                source=DECISION_FROM_LOCAL,
+                intent_generation=self.intent_generation,
+                observation_ref=observation_ref(reading),
+                survival_phase=self._survival_phase(reading),
+                arguments=honoured,
+            )
+            self.last_intent = intent
+            return intent
+        finally:
+            self._lock.release()
 
     def record_result(
         self,
@@ -2217,7 +2378,21 @@ class PlayerMind:
         the count runs out. Both branches leave the same `last_precondition` behind for the
         document, so the difference is readable after the run rather than inferable from a
         missing skill.
+
+        The step may land while the model's ask is still in its worker thread, so the books
+        it touches are taken under the mind's lock.
         """
+
+        with self._lock:
+            return self._record_result_locked(intent, outcome, reading_after)
+
+    def _record_result_locked(
+        self,
+        intent: MindIntent,
+        outcome: SkillOutcome,
+        reading_after: WorldObservationValue | None,
+    ) -> FailureCode | None:
+        """`record_result` with the mind's lock held."""
 
         self.last_result = outcome
         self.recent_results.append(
@@ -3047,6 +3222,11 @@ class PlayerMind:
                 record.as_document() for record in self.ledger.records[-RECENT_MODEL_CALLS_LIMIT:]
             ],
             "model_calls_omitted": max(0, len(self.ledger.records) - RECENT_MODEL_CALLS_LIMIT),
+            # What the model asked for, whether or not the world was asked to do it.
+            "recent_model_answers": [
+                dict(entry) for entry in self.recent_model_answers[-RECENT_MODEL_ANSWERS_LIMIT:]
+            ],
+            "model_answers_omitted": self.model_answers_omitted,
             # The newest call's redacted diagnostics -- attempts, the per-attempt budget,
             # elapsed time, the failed phase and the reason -- so a run that stopped on a
             # model failure carries the facts a timeout claim has to stand on instead of
