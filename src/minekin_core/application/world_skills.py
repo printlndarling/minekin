@@ -1228,7 +1228,7 @@ class WorldSkills:
         jumps = 0
         failed_attempt: _WalkTowardResult | None = None
         first_attempt = await self._walk_toward(
-            action_id, authority, first_drops[0], walk_seconds, deadline
+            action_id, authority, first_drops[0], walk_seconds, deadline, base=pre
         )
         if not first_attempt.walked:
             latest = self._observations.latest
@@ -1309,7 +1309,13 @@ class WorldSkills:
             hop = stalled >= 1
             jumps += 1 if hop else 0
             chase_attempt = await self._walk_toward(
-                action_id, authority, drops[0], CHASE_STEP_SECONDS, deadline, hop=hop
+                action_id,
+                authority,
+                drops[0],
+                CHASE_STEP_SECONDS,
+                deadline,
+                base=chain,
+                hop=hop,
             )
             if not chase_attempt.walked:
                 chase_reason = (
@@ -1338,6 +1344,7 @@ class WorldSkills:
         walk_seconds: float,
         deadline: int,
         *,
+        base: WorldObservationValue,
         hop: bool = False,
     ) -> _WalkTowardResult:
         """Wait for the observed walking heading, then step and stop within the same budget.
@@ -1357,19 +1364,9 @@ class WorldSkills:
         """
 
         yaw, pitch = angle_to_degrees(dx=drop.relative_x, dy=drop.relative_y, dz=drop.relative_z)
-        await self._sender.send_control(
-            AIM_INPUT_TYPE,
-            control_pb2.AimInput(
-                action_id=action_id,
-                lease_id=authority.lease_id,
-                generation=authority.generation,
-                yaw_degrees=yaw,
-                pitch_degrees=pitch,
-                deadline_monotonic_ns=authority.deadline_monotonic_ns,
-            ),
-        )
-        arrived = await self._wait_until(
-            lambda candidate: (
+
+        def heading_arrived(candidate: WorldObservationValue) -> bool:
+            return (
                 candidate.self_state.yaw_degrees is not None
                 and angle_error_degrees(
                     from_yaw=candidate.self_state.yaw_degrees,
@@ -1378,10 +1375,42 @@ class WorldSkills:
                     to_pitch=0.0,
                 )
                 <= AIM_ARRIVAL_TOLERANCE_DEGREES
-            ),
-            deadline,
-            action_id=action_id,
-        )
+            )
+
+        # One aim command turns at most `WorldActions.MAX_AIM_DEGREES_PER_COMMAND`;
+        # a caller that sends once and waits is waiting for a turn the client was
+        # never asked to finish. Measured in the 2026-12-08 night run: a drop at
+        # 26.968 degrees left the crosshair at 20.000 and the step spent its whole
+        # window on the 6.968 degrees nobody re-asked for. Ask again on each newer
+        # reading that still has not arrived; the current reading may already face
+        # the drop, and then the first wait answers without another send.
+        last_seen_tick = base.game_tick
+        while True:
+            await self._sender.send_control(
+                AIM_INPUT_TYPE,
+                control_pb2.AimInput(
+                    action_id=action_id,
+                    lease_id=authority.lease_id,
+                    generation=authority.generation,
+                    yaw_degrees=yaw,
+                    pitch_degrees=pitch,
+                    deadline_monotonic_ns=authority.deadline_monotonic_ns,
+                ),
+            )
+            post = await self._wait_until(
+                lambda candidate, seen=last_seen_tick: (
+                    heading_arrived(candidate) or candidate.game_tick > seen
+                ),
+                deadline,
+                action_id=action_id,
+            )
+            if post is None:
+                arrived = False
+                break
+            if heading_arrived(post):
+                arrived = True
+                break
+            last_seen_tick = post.game_tick
         latest = self._observations.latest
         observed_yaw = None if latest is None else latest.self_state.yaw_degrees
         observed_pitch = None if latest is None else latest.self_state.pitch_degrees
@@ -1402,7 +1431,7 @@ class WorldSkills:
         def result(*, walked: bool, walked_seconds: float) -> _WalkTowardResult:
             return _WalkTowardResult(
                 walked=walked,
-                aim_confirmed=arrived is not None,
+                aim_confirmed=arrived,
                 aim_yaw_degrees=yaw,
                 aim_pitch_degrees=pitch,
                 observed_yaw_degrees=observed_yaw,
@@ -1414,7 +1443,7 @@ class WorldSkills:
                 newest_checked_tick=None if latest is None else latest.game_tick,
             )
 
-        if arrived is None:
+        if not arrived:
             return result(walked=False, walked_seconds=0.0)
         if requested_ns > 0 and hold_ns <= 0:
             return result(walked=False, walked_seconds=0.0)

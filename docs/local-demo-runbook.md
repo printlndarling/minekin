@@ -1743,3 +1743,17 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **读数**：run `c425f504…`，会话 `77f5f006…`，server `run-14`。24 步、20 步 CONFIRMED、`stop_reason: STEP_BUDGET_SPENT`、`goal_met: false`、24 次模型调用、花费 315、额度拒绝 0。世界读数接纳 472 帧、拒收 0 帧、过期丢弃 0 帧；动作计数 ACCEPTED 28、STARTED 16、SUCCEEDED 15，`actions_applied: 28`、`actions_refused: 0`；停止回执 `asked: [156]`、`released: [156]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。第 1 到 8 步由模型选出：砍木确认，两次拾取按 `COLLECT_AIM_NOT_CONFIRMED` 失败，移动和转身确认，再砍一块。第 9 步的采集在执行前被原有安全检查以 `DECISION_PRECONDITION_CHANGED` 取消，`details.invalidated_by: SAFETY_NEED_INCREASED`。第 10 到 18 步都是本地后撤，每步移动 4.27 到 17.05 格；第 19 步后撤被死亡打断；第 20 步模型选择重生并确认；第 21 到 24 步继续后撤，最后步数用完。整份运行文档里没有 `DAMAGE_TAKEN` 或 `HOSTILE_CLOSED_IN`。
 
 **按实与不声明**：这次没有读到新出口在活体上生效。受击要么发生在模型等待里，按六之七十三记 `CANCELLED`，要么发生在按设计豁免的后撤里；第 9 步的采集在执行前就被安全检查取消，没有进入动作执行期的检查。普通本地运行记录，不是封存证据；这条出口的活体验收没有取得。同一次运行还读到一处真实缺陷：第 2、4 步的拾取瞄准目标是 26.968 度，读数停在 20.000 度，相差 6.968 度，窗口用尽；客户端一条瞄准最多转 20 度，拾取的走向只发一次瞄准，没有重发，而退避和格斗已经用重发解决了同一件事。下一卡修这一处，见执行计划追加六十五。
+
+## 六之七十五、拾取的朝向重发：同一夜间场景里拾取一次确认，随后合出木板和工作台（2026-12-08，本机受控 1.20.1，run `2948217e6247417cbf872d95c2b57a28`）
+
+**背景**：六之七十四的运行里，第 2、4 步拾取都停在 20.000 度，目标朝向是 26.968 度，差 6.968 度，窗口用尽。客户端一条瞄准指令最多转 20 度，拾取的走向只发一次瞄准，没有重发；退避和格斗早已用重发解决同一件事。这一轮让拾取的走向在每次更晚的读数仍未到达时，用同一朝向再发一次。
+
+**环境**：沿用六之七十四的候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002`、`MINEKIN_DOMAIN_TIME_PHASE="5:night"` 与 TLS 终止点，难度 normal，24 步上限、700 秒等待、费用上限 5000。命令：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-collect-resend.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000
+```
+
+**读数**：run `2948217e…`，会话 `06e37419…`，server `run-15`。9 步、8 步 CONFIRMED、`stop_reason: PLAYER_DEAD`、`goal_met: false`、10 次模型调用、花费 226、额度拒绝 0。世界读数接纳 187 帧、拒收 0 帧、过期丢弃 0 帧；停止回执 `asked: [159]`、`released: [159]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。第 1 步砍木确认（tick 420→618）；第 2 步拾取确认（618→739，`details.steps: 1`）；第 3 步合出 4 块木板（739→937），第 4 步合出工作台（937→1388），第 5 步关闭界面（1388→1498），都确认；第 6、7 步转身确认（1498→1806→1993）；第 8 步本地后撤，`model_refusal: CANCELLED`，移动 14.53 格，读数里没有可见敌人（2059→2136）；第 9 步后撤 UNKNOWN/`RETREAT_NOT_CONFIRMED`（2257→2356），身体死亡，运行按 `PLAYER_DEAD` 停下。上一发在同一场景的第 2、4 步都停在 20.000 度、差 6.968 度；这一发拾取一次确认，随后走到了工作台。
+
+**按实与不声明**：这一发用的是拾取修复本身，不含当日合并的受击中断卡（分支从合并前的 main 开出），所以第 8、9 步的受击不会出现新的按名中断。运行文档不记录一条瞄准发了几次，重发本身由单元测试钉住；活体读到的是拾取确认和随后的两次合成，上一发的两次失败与这一发的一次确认是同一场景的对照。夜间生存仍未证明，身体在第 9 步死亡；这是普通本地运行记录，不是封存证据。下一卡在合并后的 main 上再跑同一夜间场景，读取非豁免动作执行期间是否出现按名字的受击中断，见执行计划追加六十六。

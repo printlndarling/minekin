@@ -641,6 +641,77 @@ def test_collect_chases_a_drop_it_can_still_see_and_confirms_on_the_later_rise()
     asyncio.run(scenario())
 
 
+def test_collect_re_asks_the_heading_after_the_client_turns_twenty_degrees() -> None:
+    async def scenario() -> None:
+        # The client turns at most twenty degrees per aim command. A drop at
+        # 26.6 degrees was asked for once: the reading stopped at 20.0 and the
+        # step spent its window waiting for the rest, which was never asked.
+        # Measured in the 2026-12-08 night run: aim 26.968, observed 20.000,
+        # 6.968 short.
+        towards = replace(
+            oak_log_drop(tick=100),
+            relative_x=-2.0,
+            relative_y=0.0,
+            relative_z=4.0,
+        )
+        store = store_with(
+            reading(
+                tick=100,
+                inventory_value=inventory(100),
+                entities=(towards,),
+            )
+        )
+        skills, sender = skill_with(store)
+        came_away = reading(
+            tick=130,
+            inventory_value=inventory(130, (0, "minecraft:oak_log", 1)),
+            entities=(),
+        )
+        turns = 0
+        walked = False
+
+        def answer(message_type: str, message: Message) -> None:
+            nonlocal turns, walked
+            if message_type == AIM_INPUT_TYPE and not walked:
+                turns += 1
+                if turns == 1:
+                    # One command's worth, exactly what the client applied.
+                    store.admit(
+                        reading(tick=110, state_value=state(yaw=20.0, pitch=0.0)),
+                        (),
+                    )
+                else:
+                    store.admit(
+                        reading(
+                            tick=120,
+                            state_value=state(
+                                yaw=message.yaw_degrees,  # type: ignore[attr-defined]
+                                pitch=message.pitch_degrees,  # type: ignore[attr-defined]
+                            ),
+                        ),
+                        (),
+                    )
+            elif message_type == MOVE_INPUT_TYPE and not walked:
+                walked = True
+                store.admit(came_away, ())
+
+        sender.on_frame = answer
+        outcome = await skills.collect_dropped(
+            item_id="minecraft:oak_log",
+            authority=authority(),
+            walk_seconds=0.0,
+            timeout_ns=2_000_000_000,
+        )
+
+        assert outcome.result is ActionResultClass.CONFIRMED
+        # One aim was not enough: the second ask is the same heading, and it is
+        # what the client finishes on.
+        assert sender.types().count(AIM_INPUT_TYPE) == 2
+        assert turns == 2
+
+    asyncio.run(scenario())
+
+
 def test_collect_walks_inside_the_step_window_when_the_plan_asks_for_a_longer_walk() -> None:
     async def scenario() -> None:
         # The model may name a walk longer than the step's own window (the skill's
@@ -2510,7 +2581,9 @@ def test_collect_confirms_natural_pickup_even_if_the_heading_never_finishes() ->
         )
         assert outcome.result is ActionResultClass.CONFIRMED
         assert outcome.post_tick == 110
-        assert sender.types() == [AIM_INPUT_TYPE]
+        # The heading never arrives. The newer reading earns another ask of the
+        # same heading, and the pickup itself is what confirms the step.
+        assert sender.types() == [AIM_INPUT_TYPE, AIM_INPUT_TYPE]
 
     asyncio.run(scenario())
 
