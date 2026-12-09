@@ -1883,3 +1883,25 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **判定**：这一轮第一次读到模型完整做出木镐的前置链（砍木、拾取、木板、工作台、关界面、选到手上、回瞄），但全部发生在 `stable` 处境。史莱姆出现后的第一次等待没有窗口，因为上一步是模型步；之后的 8 次带窗口等待里，只有 1 次在等待中遇到并放过了危险事实（掉血或敌人重新进入挥击距离），其余 7 次在头三秒里没有遇到任何被计数的事实，取消发生在窗口关闭之后。也就是说，这一次绑住回答的不是放过哪些事实，而是窗口的三秒比模型调用和追击者的到达都短：等到危险落到读数上时，窗口已经关了。第三次修法（按标识放过重新进入挥击距离的敌人）在这一轮里成立但没有改变结局，模型在危险期间仍然一次选择也没有落地。两次死亡，比上一轮的三次少一次，但和六之八十的零次不可直接比较（那一轮没有进入连续受击）。按本卡的判据，模型的选择在连续受击期间至少落地一次没有达成。
 
 **按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入。把窗口从三秒延长到覆盖模型调用的时长，属于用加超时换结果，本卡不做；三次修法后同一目标仍未达成，按卡面保留为设计问题，不放松任何安全边界。下一次给这个问题的设计决策另立卡片，见执行计划追加七十一。
+
+## 六之八十三、记忆页的活体浏览器验证：真实账本的承诺读到了两条，人物结论、地点和目标历史按各自的名字说没有（2026-12-09，本机受控账本，只读 Gateway）
+
+**背景**：记忆页（`panel-memory`）此前只有单元测试和面板测试，没有连真实 Gateway 与活体账本的浏览器读数；记忆网关计划把它列为未验证项。这一轮用 `minekin-local-demo2` 卷上的真实账本起只读 Gateway，补一条连真实 Gateway 的浏览器测试，逐项对照页面与接口字节。
+
+**环境与命令**：只读 Gateway 用演示脚本起，卷、Kin 和端口都指向已有账本，不启动游戏、不写任何东西：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DEMO_VOLUME=minekin-local-demo2 MINEKIN_DEMO_KIN=kin-3x3-fresh-20261002 MINEKIN_DEMO_GATEWAY_PORT=8500 bash test-orchestrator/runner/demo.sh --gateway
+```
+
+浏览器用例是新的 `dashboard/e2e/memory-live.spec.ts`，先读 `/gateway/api/v1/dashboard/memory`，再按接口返回的每个包自己的状态检查页面，最后检查页面没有任何按钮、没有非 GET 请求。运行前补装了 Playwright 的 Chromium（`pnpm --dir dashboard e2e:install`），然后：
+
+```bash
+MINEKIN_GATEWAY_TARGET=http://127.0.0.1:8500 E2E_LIVE_MEMORY=1 pnpm --dir dashboard e2e e2e/memory-live.spec.ts
+```
+
+**读数**：接口返回 `commitments.status: found`、带出 2 条（2026-12-06 写下的两条承诺，较早的一条要求把工作台放下，较晚的一条要求再采两根橡木）；`beliefs.status: not_retrieved`、0 条；`places.status: world_unknown`、坐标 0 条、`anchor.value` 为空；`goalHistory.status: no_anchor`、0 条、`goalAnchor.state: not_configured`；`lastSession.status: found`，记录的是 run `7d8e9ea1…`、阶段 `STOPPED`、输入释放 `unknown`；`activeRunExcluded: false`。用例 1 通过（1.0 秒）：页面显示 2 条承诺与第一条的原文和信任标签，人物结论显示“还没有可读的人物结论”，地点显示“当前没有可用的服务器目标”和“当前世界未命名”，目标历史显示“没有给出目标产物”和“没有目标产物”，上次会话显示阶段 `STOPPED` 和输入释放说明；页面内按钮 0 个，非 GET 请求 0 条，产物截图为 `memory-real-ledger.png`。反向证明：把承诺条数的断言改成多一条另存一份用例，同一 Gateway 上按预期失败，证明这条断言读的是页面上的真实行，不是恒真。
+
+**判定**：记忆页在真实账本上的读数成立，承诺的两条真实行按接口字节显示，其余四包按各自的名字说明没有，没有把空包画成空脑子，也没有新增写入口。地点和目标历史的“没有”来自这次 Gateway 没有保存的服务器目标和启动目标：这些运行是演示脚本用环境变量发起的，不是从后台保存设置发起的；这是两个具名状态，不是页面缺陷。人物结论与承诺是旧账本里的行，不证明真实模型会记录或修订它们，也不证明玩家聊天会进入这一页。
+
+**按实与不声明**：这是普通本地只读运行记录，不是封存证据；候选桥与卷沿用既有字节。Dashboard 构建与类型检查通过，单元测试 399 通过；浏览器用例是可选运行的，CI 的 dashboard 作业仍只跑构建和单元测试。真实模型记录信念、修订承诺、地点信念的坐标纪律、以及每次记忆读的实际耗时仍无读数。
