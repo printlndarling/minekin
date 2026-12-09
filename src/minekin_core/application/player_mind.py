@@ -123,6 +123,7 @@ from minekin_core.domain.world_actions import (
     consume_candidate,
     consume_item_refusal,
     item_total,
+    placement_cell_relative,
     reachable_food_items,
     reachable_weapons,
     use_target_refusal,
@@ -986,9 +987,12 @@ def observation_summary(
     below is made against, and nothing else does.
 
     What is not here is the world's geometry: no coordinates, no block positions, no entity ids,
-    no session material. Relative offsets are what the Bridge renders and the mind walks to, which
-    is not a fact an answerer can use — it has no map — and a name-and-number view is what lets the
-    ask be checked against the reading afterwards instead of argued about.
+    no session material. Entity offsets are what the mind walks to, not a map, and a name-and-number
+    view is what lets the ask be checked against the reading afterwards instead of argued about.
+    The one geometry the answerer does get is `placement_cell`: the cell a use against the aimed
+    face would fill, in whole blocks from the feet cell, because a player sees that preview at the
+    crosshair and a placement chosen blind spends a click on the cell the body already fills. It is
+    absent when the face or the position was not read, never measured from an assumed origin.
 
     `craft_options` is the table's answer for this bag, not a list of items this module knows, so a
     session with a new curated row shows it without a code change and a session with no milestone
@@ -1012,6 +1016,7 @@ def observation_summary(
         item_id = entity.item_id or ""
         dropped[item_id] = dropped.get(item_id, 0) + (entity.item_count or 0)
     aim = reading.aim
+    placement = placement_cell_relative(reading)
     side = crafting_grid_side(reading)
     summary: dict[str, object] = {
         "game_tick": reading.game_tick,
@@ -1071,6 +1076,7 @@ def observation_summary(
         ],
         "held_item": reading.self_state.main_hand_item_id or "",
         "aimed_block": aim.targeted_block_id if aim is not None and aim.block is not None else "",
+        "aimed_face": (aim.block.face.value if aim is not None and aim.block is not None else ""),
         "dropped_items": dict(sorted(dropped.items())),
         "crafting_grid_side": side,
         "craft_options": list(craft_options(reading, grid_side=side)),
@@ -1084,6 +1090,16 @@ def observation_summary(
         "alive": reading.self_state.alive,
         "respawn_available": reading.self_state.respawn_available,
     }
+    if placement is not None:
+        # The placement preview a player sees at the crosshair, expressed in the
+        # same relative terms as every other offset the answerer is given. Absent
+        # when the client named no face or reported no position: unknown is not
+        # an offset from the world origin.
+        summary["placement_cell"] = {
+            "relative_x": placement[0],
+            "relative_y": placement[1],
+            "relative_z": placement[2],
+        }
     summary["survival"] = survival_reading(
         reading, recent_damage=recent_damage, just_respawned=just_respawned
     )

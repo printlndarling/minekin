@@ -441,6 +441,58 @@ def test_an_aimed_block_offers_the_use_and_an_empty_hands_still_offer_the_look()
     assert "turn_to" in offer
 
 
+def test_the_summary_names_the_aimed_face_and_the_cell_a_use_would_fill() -> None:
+    """A placement preview is something a player sees at the crosshair: the face
+    the client reports and the cell a use against it would fill, in whole blocks
+    from the feet cell. The answerer needs it to choose where a held block goes
+    instead of spending a click on the cell its own body fills."""
+
+    near = AimTargetValue(
+        game_tick=100,
+        kind=AimKind.BLOCK,
+        block=BlockTargetValue(x=1, y=63, z=0, face=AimFace.UP),
+        targeted_block_id=LOG,
+        distance=2.0,
+    )
+    summary = observation_summary(GOAL, reading(aim=near))
+    assert summary["aimed_face"] == "UP"
+    assert summary["placement_cell"] == {"relative_x": 1, "relative_y": 0, "relative_z": 0}
+
+
+def test_the_summary_leaves_the_placement_cell_out_when_the_face_was_not_named() -> None:
+    unnamed = AimTargetValue(
+        game_tick=100,
+        kind=AimKind.BLOCK,
+        block=BlockTargetValue(x=1, y=63, z=0, face=AimFace.NOT_READ),
+        targeted_block_id=LOG,
+        distance=2.0,
+    )
+    summary = observation_summary(GOAL, reading(aim=unnamed))
+    assert summary["aimed_face"] == "NOT_READ"
+    assert "placement_cell" not in summary
+
+
+def test_the_summary_names_no_face_without_a_block_aim() -> None:
+    summary = observation_summary(
+        GOAL, reading(aim=AimTargetValue(game_tick=100, kind=AimKind.MISS))
+    )
+    assert summary["aimed_face"] == ""
+    assert "placement_cell" not in summary
+
+
+def test_the_summary_leaves_the_placement_cell_out_without_a_read_position() -> None:
+    near = AimTargetValue(
+        game_tick=100,
+        kind=AimKind.BLOCK,
+        block=BlockTargetValue(x=1, y=63, z=0, face=AimFace.UP),
+        targeted_block_id=LOG,
+        distance=2.0,
+    )
+    summary = observation_summary(GOAL, reading(aim=near, self_state=replace(state(), x=None)))
+    assert summary["aimed_face"] == "UP"
+    assert "placement_cell" not in summary
+
+
 # --------------------------------------------------------------- the standing container
 
 
