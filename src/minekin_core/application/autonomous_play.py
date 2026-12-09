@@ -57,7 +57,12 @@ from minekin_core.application.world_skills import (
     SessionStopRequested,
     WorldSkills,
 )
-from minekin_core.domain.danger_catalog import DAMAGE_TAKEN, danger_reason, hostile_closed_in
+from minekin_core.domain.danger_catalog import (
+    DAMAGE_TAKEN,
+    HOSTILE_CLOSED_IN,
+    danger_reason,
+    hostiles_closed_in,
+)
 from minekin_core.domain.perception import WorldObservationValue
 from minekin_core.domain.world_actions import (
     ActionResultClass,
@@ -239,9 +244,10 @@ class AutonomousRun:
     stop_detail: str = ""
     mind_document: Mapping[str, object] = MappingProxyType({})
     #: The answer window's own count: model waits made with the window open, and how many
-    #: of them had damage land during the wait and were let through. A windowed call that
-    #: saw no damage is counted in `calls` only, so a reader can tell a wait the window
-    #: saved from a quiet one.
+    #: of them had danger land during the wait and were let through — a health drop, a
+    #: hostile re-entering swing reach, or both. A windowed call that saw neither is
+    #: counted in `calls` only, so a reader can tell a wait the window saved from a
+    #: quiet one.
     danger_window: Mapping[str, object] = MappingProxyType({})
 
     def as_document(self) -> dict[str, object]:
@@ -458,7 +464,7 @@ async def run_autonomous_loop(
     asked_on = ""
     spent = 0
     window_calls = 0
-    window_damage_calls = 0
+    window_danger_calls = 0
     while spent < step_budget:
         stop_reason = STEP_BUDGET_SPENT
         if pause is not None and pause.requested:
@@ -526,16 +532,18 @@ async def run_autonomous_loop(
 
         # The answer window opens off a confirmed local protection retreat, and while a
         # screen stands: a window holds the input, so the protection has no retreat to
-        # take and the wait is the only place a step can come from. Its first hit is
-        # tolerated for `DANGER_ANSWER_WINDOW_S`; the floor it records lets a later hit
-        # still cut the wait, and lets the answer that was bought through the tolerated
-        # hit be applied after the window closed without the same hit being counted twice.
+        # take and the wait is the only place a step can come from. Inside it, the two
+        # facts a pursuer keeps producing — a health drop and the same body re-entering
+        # swing reach — are let pass and remembered. After it, a drop below the health
+        # it already saw or a body outside the set it already saw ends the wait, so the
+        # answer bought through a tolerated hit is still applied when it arrives late.
         window_end = (
             monotonic() + DANGER_ANSWER_WINDOW_S
             if _protection_step_confirmed(steps) or (reading is not None and screen_open(reading))
             else None
         )
         window_floor: list[float | None] = [None]
+        window_hostiles: list[frozenset[str]] = [frozenset()]
         window_tolerated: list[bool] = [False]
 
         # The model call is a blocking socket round-trip (see adapters/model/openai_compatible),
@@ -547,32 +555,54 @@ async def run_autonomous_loop(
             _death_count: int = death_count,
             _window_end: float | None = window_end,
             _floor: list[float | None] = window_floor,
+            _hostiles: list[frozenset[str]] = window_hostiles,
             _tolerated: list[bool] = window_tolerated,
         ) -> bool:
             """The watch handed to the provider: has the wait already outlived safety?
 
-            A death transition is the store's own count. A hostile that entered swing
-            reach was not on the decision reading, so it is new danger even when a health
-            drop in the same reading would name the damage first. Damage is the one fact
-            the answer window tolerates: inside the window every drop is let pass, and
-            after it only readings at or above the lowest health the window already saw
-            are — a hit below that floor is newer than what the protection answered. The
-            values are bound as defaults so this closure stays about the iteration that
-            built it; the two lists are how it reports back whether it let a hit pass.
+            A death transition is the store's own count, and a dead body ends the wait
+            at any time. The two reading-level facts the window may let pass are the
+            ones the protection step was answering: a health drop, and a hostile
+            entering swing reach — the 2026-12-09 window run showed the same pursuer
+            re-entering reach cut every wait the damage tolerance had just bought.
+            Inside the window both are tolerated and remembered; after it, a drop below
+            the remembered health or a body outside the remembered set is newer than
+            the window and ends the wait. The values are bound as defaults so this
+            closure stays about the iteration that built it; the lists are how it
+            remembers and reports what it let pass.
             """
 
             if observations.death_count != _death_count:
                 return True
             latest_reading = observations.latest
-            if hostile_closed_in(_reading, latest_reading):
+            if latest_reading is None or _reading is None:
+                return False
+            if not _reading.self_state.alive:
+                # The wait was asked about a dead body: its only step is respawn, and no
+                # newer reading makes that less true (the same boundary `danger_reason`
+                # keeps).
+                return False
+            if not latest_reading.self_state.alive:
                 return True
+            inside = _window_end is not None and monotonic() < _window_end
+            closed_in = hostiles_closed_in(_reading, latest_reading)
+            if closed_in:
+                if inside:
+                    _hostiles[0] = _hostiles[0] | closed_in
+                    _tolerated[0] = True
+                elif not closed_in <= _hostiles[0]:
+                    return True
             reason = danger_reason(_reading, latest_reading)
+            if reason == HOSTILE_CLOSED_IN:
+                # Every body it names was tolerated just above, inside the window or
+                # earlier in this same wait.
+                return False
             if reason != DAMAGE_TAKEN:
                 return reason != ""
-            if _window_end is None or latest_reading is None:
+            if _window_end is None:
                 return True
             health = latest_reading.self_state.health
-            if monotonic() < _window_end:
+            if inside:
                 floor = _floor[0]
                 _floor[0] = health if floor is None else min(floor, health)
                 _tolerated[0] = True
@@ -591,7 +621,7 @@ async def run_autonomous_loop(
         if window_end is not None:
             window_calls += 1
             if window_tolerated[0]:
-                window_damage_calls += 1
+                window_danger_calls += 1
         ending = _session_ending(skills)
         if ending is not None:
             mind.observe(observations.latest)
@@ -741,5 +771,5 @@ async def run_autonomous_loop(
         stop_reason,
         stop_detail,
         MappingProxyType(mind.as_document()),
-        MappingProxyType({"calls": window_calls, "damage_tolerated": window_damage_calls}),
+        MappingProxyType({"calls": window_calls, "danger_tolerated": window_danger_calls}),
     )

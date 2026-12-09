@@ -1129,7 +1129,7 @@ def test_after_a_protection_step_the_model_answers_through_damage_taken_during_t
     assert result.steps[0].intent.model_refusal == "CANCELLED"
     assert result.steps[1].intent.source == "model"
     assert result.steps[1].intent.model_refusal == ""
-    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 1}
+    assert result.as_document()["danger_window"] == {"calls": 1, "danger_tolerated": 1}
 
 
 def test_the_answer_window_closes_after_its_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1159,7 +1159,7 @@ def test_the_answer_window_closes_after_its_seconds(monkeypatch: pytest.MonkeyPa
     assert [name for name, _ in skills.ran] == ["retreat", "retreat"]
     assert result.steps[1].intent.source == "local_reflection"
     assert result.steps[1].intent.model_refusal == "CANCELLED"
-    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 0}
+    assert result.as_document()["danger_window"] == {"calls": 1, "danger_tolerated": 0}
 
 
 def test_a_hit_after_the_window_cuts_a_wait_the_first_hit_bought(
@@ -1197,13 +1197,56 @@ def test_a_hit_after_the_window_cuts_a_wait_the_first_hit_bought(
 
     assert [name for name, _ in skills.ran] == ["retreat", "retreat"]
     assert result.steps[1].intent.source == "local_reflection"
-    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 1}
+    assert result.as_document()["danger_window"] == {"calls": 1, "danger_tolerated": 1}
 
 
-def test_a_hostile_closing_in_still_cuts_the_windowed_wait() -> None:
-    """The window tolerates damage the protection just answered, not a body it has never
-    seen. A hostile entering swing reach ends the wait even when the health did not fall."""
+def test_a_hostile_walking_back_into_reach_inside_the_window_does_not_cut_the_wait() -> None:
+    """The 2026-12-09 window run: the same zombie walked back inside swing reach during
+    every wait, and `HOSTILE_CLOSED_IN` cut each answer the damage tolerance had just
+    bought. Inside the window that body is the pursuer the protection step was answering,
+    so the wait outlives it and the answer lands; the id is remembered for the re-check
+    after the answer."""
 
+    far = replace(ZOMBIE, relative_x=4.5)
+    stage = Stage(reading(), reading(tick=130, health=16.0, entities=(far,)))
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class ReturningProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request
+            self.calls += 1
+            if self.calls == 1:
+                stage.current = reading(tick=120, health=16.0)
+                return _face_the_threat()
+            stage.current = reading(tick=136, health=16.0, entities=(far,))
+            assert abort is not None
+            assert abort() is False
+            stage.current = reading(tick=140, health=16.0, entities=(ZOMBIE,))
+            assert abort() is False
+            return _face_the_threat()
+
+    mind = mind_for(ReturningProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=2)
+
+    assert [name for name, _ in skills.ran] == ["retreat", "turn_to"]
+    step = result.steps[1]
+    assert step.intent.source == "model"
+    assert step.intent.model_refusal == ""
+    assert step.outcome.result is ActionResultClass.CONFIRMED
+    assert result.as_document()["danger_window"] == {"calls": 1, "danger_tolerated": 1}
+
+
+def test_a_hostile_closed_in_after_the_window_still_cuts_the_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The window tolerates the bodies the protection step answered for its seconds only.
+    Once it has closed, a hostile entering swing reach ends the wait even when the health
+    did not fall."""
+
+    monkeypatch.setattr(autonomous_play, "DANGER_ANSWER_WINDOW_S", -1.0)
     stage = Stage(reading(), reading(tick=130, health=16.0))
     skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
 
@@ -1225,7 +1268,7 @@ def test_a_hostile_closing_in_still_cuts_the_windowed_wait() -> None:
 
     assert [name for name, _ in skills.ran] == ["retreat", "retreat"]
     assert result.steps[1].intent.source == "local_reflection"
-    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 0}
+    assert result.as_document()["danger_window"] == {"calls": 1, "danger_tolerated": 0}
 
 
 def test_a_standing_screen_opens_the_window_because_the_protection_cannot_move() -> None:
@@ -1258,7 +1301,7 @@ def test_a_standing_screen_opens_the_window_because_the_protection_cannot_move()
     assert step.intent.source == "model"
     assert step.intent.model_refusal == ""
     assert step.outcome.result is ActionResultClass.CONFIRMED
-    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 1}
+    assert result.as_document()["danger_window"] == {"calls": 1, "danger_tolerated": 1}
 
 
 def test_death_still_cuts_the_windowed_wait() -> None:
@@ -1289,7 +1332,7 @@ def test_death_still_cuts_the_windowed_wait() -> None:
 
     assert [name for name, _ in skills.ran] == ["retreat"]
     assert result.stop_reason == "PLAYER_DEAD"
-    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 0}
+    assert result.as_document()["danger_window"] == {"calls": 1, "danger_tolerated": 0}
 
 
 def test_a_model_step_before_the_damage_does_not_open_the_window() -> None:
@@ -1317,7 +1360,7 @@ def test_a_model_step_before_the_damage_does_not_open_the_window() -> None:
     assert result.steps[0].intent.source == "model"
     assert result.steps[1].intent.source == "local_reflection"
     assert result.steps[1].intent.model_refusal == "CANCELLED"
-    assert result.as_document()["danger_window"] == {"calls": 0, "damage_tolerated": 0}
+    assert result.as_document()["danger_window"] == {"calls": 0, "danger_tolerated": 0}
 
 
 def test_dead_body_does_not_satisfy_a_goal_even_with_last_held_inventory() -> None:

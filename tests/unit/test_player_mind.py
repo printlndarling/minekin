@@ -71,6 +71,7 @@ from minekin_core.domain.danger_catalog import (
     danger_reason,
     danger_since,
     hostile_closed_in,
+    hostiles_closed_in,
 )
 from minekin_core.domain.decision_policy import decision_policy_from_environment
 from minekin_core.domain.goal_spec import Milestone
@@ -2999,6 +3000,23 @@ def test_hostile_closed_in_is_readable_apart_from_a_health_drop() -> None:
     assert not hostile_closed_in(
         decided, replace(reading(tick=120, entities=(slime(),)), generation=2)
     )
+
+
+def test_hostiles_closed_in_names_the_bodies_by_the_clients_identifiers() -> None:
+    """The answer window remembers which bodies it let pass, so it needs the fact as
+    identifiers rather than a yes or no: the body already seen after the window still
+    passes, and a second body arriving with it does not. The earlier reading's own
+    bodies are not named — they were the deciding layer's choice already."""
+
+    first = replace(slime(), observation_id="e-first")
+    second = replace(slime(at=2.5), observation_id="e-second")
+    decided = reading(tick=100, entities=(first,))
+    assert hostiles_closed_in(decided, reading(tick=120, entities=(first,))) == frozenset()
+    assert hostiles_closed_in(decided, reading(tick=120, entities=(first, second))) == frozenset(
+        {"e-second"}
+    )
+    assert hostiles_closed_in(None, reading(tick=120, entities=(first,))) == frozenset()
+    assert hostiles_closed_in(decided, None) == frozenset()
 
 
 def test_a_cancelled_answer_refreshes_to_the_newer_reading_and_takes_the_one_retreat() -> None:
