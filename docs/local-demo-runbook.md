@@ -1791,3 +1791,23 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **判定**：时段的活体读数取得。`newest_day_time` 是 22214，落在夜里（13000 到 22999）；服务端在 14000 设的时间又在运行中自然走到 22214，和世界年龄 8667 是两个数。模型自己在第 13 步的理由里写出 Night，说明摘要里的时段已经是夜里。目标未达成，木镐没有合出，木棍刚合出；身体没有死亡，运行在第 18 次决策被取消后按名停下。
 
 **按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入，没有重新登记。白天时钟只是读数，不证明夜间生存；模型理由里的 Night 是模型自己的说法。下一步按队列推进战斗能力的活体读数，见执行计划追加六十八。
+
+## 六之七十八、带武器的夜间运行：没有格斗，九个危险步都是本地后撤，骷髅射杀两次（2026-12-09，本机受控 1.20.1，run `ab947514eb8a4ac8b667eb4a0d9afe91`）
+
+**背景**：白天时钟卡之后，下一张卡要在夜里给 Kin 武器，读模型在近身敌人出现时是否选择 `fight_back`、挥击是否确认、是否出现击杀或死亡。受控场景沿用同一夜间设置（加入后第 5 秒 `time set 14000`），另开 `MINEKIN_DOMAIN_ARMED_KIN=1`，加入时给 Kin 一把木镐和一把石斧。
+
+**两次运行**：第一次 run `2bcfa1991a8a4c7080b1140991aa9208`（会话 `f279a1c7…`，server run-18）里，"手持木镐×1"的目标在第一次读数就被木镐满足，`GOAL_ACHIEVED`，0 步、0 次模型调用，只有 5 帧世界读数（最新 tick 380、白天时钟 380），加入 3 秒后离开；这次按实际作废，不作读数。第二次把目标数量改成 64（同一场景、同样的武器），目标不可达，运行继续。
+
+**环境与命令**：候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002` 与 TLS 终止点同前，检出 `27960bf`（白天时钟卡已并入 main），normal 难度，24 步上限、700 秒等待、费用上限 5000：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_ARMED_KIN=1 MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-fight-armed2.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000 --goal-quantity 64
+```
+
+**读数**：run `ab947514…`，会话 `d44b83c6…`，server run-19。服务端日志 08:04:26 加入并给出木镐与石斧，08:04:31 `Set the time to 14000`，08:08:01 与 08:08:46 两次 `minekin was shot by Skeleton`，08:08:48 离开。20 步、17 步确认、`stop_reason: PLAYER_DEAD`、`goal_met: false`、21 次模型调用、花费 325、额度拒绝 0；世界读数接纳 476 帧、拒收 0、过期丢弃 0，`newest_admitted_tick: 5563`、`newest_day_time: 19131`；动作 ACCEPTED 33、STARTED 22、SUCCEEDED 12、拒收 0；停止回执 `asked: [169]`、`released: [169]`、`unconfirmed: []`、`input_release_failed: false`、`outcome: STOPPED_ON_REQUEST`。
+
+**步序**：第 1 步砍木确认；第 2 步拾取 `UNKNOWN / COLLECT_APPROACH_STALLED`（走 5 步，最近掉落物 2.247 格）；第 3 步拾取 `UNKNOWN / NO_CONFIRMING_OBSERVATION`；第 4 步把走的时间加到 10 秒后拾取确认；第 5 步 4 块木板、第 6 步工作台、第 7 步关界面，均确认；第 8 到 10 步转身；第 11、12 步本地后撤，理由 `step away from the nearest visible threat`，目标蜘蛛，移动 7.60 与 15.00 格；第 13 步后撤以 `INTERRUPTED / PLAYER_DEAD` 结束；第 14 步模型选择重生并确认；第 15 步本地后撤（`recovering`，14.63 格）；第 16 到 20 步本地后撤（`in_danger`，理由 `keep moving -- hurt, with nothing hostile in sight`，分别移动 14.51、16.32、16.08、16.19、16.13 格）。第 20 步之后，第 21 次模型调用在身体第二次死亡时取消，运行按 `PLAYER_DEAD` 停下。第 10 步模型理由逐字：`Sweep the remembered crosshair cell downward to locate wood, since no break or collect skill is currently offered.`
+
+**判定**：`fight_back` 一次没有出现，没有挥击确认，没有击杀；给出的木镐与石斧没有被用到。21 次调用与 11 个来源为模型的步（第 1 到 10 步、第 14 步）相差 10 次，和九个危险步加最后 1 次在死亡时取消的调用对得上；账本没有逐次调用记录，这个对应是从调用数、步来源和决策路径的代码读出来的。九个危险步的决策来源都是本地保护，它在"正在掉血、近身挥击范围内有敌人或刚重生"时只走一步后撤；模型的回答在危险监视触发后被取消，没有落地。所以这一次读到的不是"模型不愿格斗"，而是"模型在危险中没有得到可以落地的一次选择"。两次死亡都是骷髅从远处射杀，蜘蛛一直留在挥击距离之外。白天时钟是 19131，仍在夜里。
+
+**按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入，没有重新登记。没有读到模型面对近身敌人时的选择，不能据此说模型会打或不会打；本地保护只后撤是现有设计，这次读数把它在连续受击下的后果量了出来。下一步按执行计划追加六十九的队列推进夜间庇护能力。
