@@ -1829,3 +1829,57 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **判定**：放置格已经进了摘要，单元测试也钉住了换算和缺失时的空值；活体里没有取得模型选中放置的读数。模型在僵尸出现前的最后一次自由选择正要放下工作台，下一次决策就被危险监视接管；之后每次问模型，等待中都有新的掉血，回答被取消，本地保护只走一步后撤。15 次调用与 6 个模型步、8 个危险步和最后 1 次在死亡时取消的调用对得上；账本没有逐次调用记录，这个对应是从调用数、步来源和决策路径代码读出来的。
 
 **按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入。新字段在单元测试里成立，活体里模型是否注意到、是否会用它放置都没有读数。下一张卡转向连续受击时的回答窗口，见执行计划追加七十。
+
+## 六之八十、回答窗口的第一次夜间运行：合成后界面还开着，危险取消回答，本地保护无步可走（2026-12-09，本机受控 1.20.1，run `19f0202a379c4086b9460155cee535ca`）
+
+**背景**：连续受击时模型回答每次都被取消的问题（见六之七十九）在这一轮有一个有界回答窗口：本地保护的后撤步确认后，下一次等待里的掉血不再取消回答；死亡、进入挥击距离的新敌人和窗口过期后的新掉血仍然取消。这次运行用同一夜间场景看窗口是否让模型的选择落地。
+
+**环境与命令**：候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002` 与 TLS 终止点同前，检出 `b70eedd`，normal 难度，24 步上限、700 秒等待、费用上限 5000：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-window.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000 --goal-quantity 64
+```
+
+**读数**：run `19f0202a…`，会话 `295c8c38…`，server run-21。服务端日志 09:10:12 加入，09:10:17 `Set the time to 14000`，09:11:40 离开。4 步、4 步确认、`stop_reason: CANCELLED`、`goal_met: false`、5 次模型调用、花费 119、额度拒绝 0；`danger_window: {"calls": 0, "damage_tolerated": 0}`；世界读数接纳 158 帧、拒收 0、过期丢弃 0，`newest_admitted_tick: 2071`、`newest_day_time: 15636`；动作 ACCEPTED 4、STARTED 6、SUCCEEDED 1、拒收 0；停止回执 `asked: [158]`、`released: [158]`、`unconfirmed: []`、`input_release_failed: false`、`outcome: STOPPED_ON_REQUEST`。服务端日志没有死亡记录。
+
+**步序**：第 1 步砍木、第 2 步拾取、第 3 步 4 块木板、第 4 步工作台，均确认，来源都是模型；第 4 步的确认细节写明 `gui_open: "true"`。之后第 5 次模型调用等待 5484 毫秒后被取消，文档留下一格 `HOLD`，理由 `CANCELLED`，处境 `in_danger`，观测 `tick=2060`，运行随即停下。
+
+**判定**：窗口没有打开，因为它只在一次确认的本地保护后撤之后开放；这一轮危险的第一次出现就取消了回答，本地保护随后也没有走成任何一步。文档里 `excluded_skills` 为空，只要看得见敌人或刚掉过血，`retreat` 就会在可行集里，唯一的例外是界面的输入占用，而第 4 步的确认细节说界面当时开着，之后没有任何一步把它关掉。因此这一轮读作：工作台合成后界面还开着，等待期间危险监视触发，回答被取消，本地保护无步可走，运行按名字停下。这是从文档推出来的结论，不是对界面状态的直接读数；"界面开着"另有旁证：同一场景的上一轮里，模型合出工作台后专门用一步关了界面。
+
+**修法与未声明**：同一天补上"界面开着时也开放同一个回答窗口"，界面占住输入时等待是唯一能产生步子的地方；单元测试先红后绿，全量 4577 通过，pyright 0 错误，提交 `bbd83e6`。按实记录：这是普通本地运行记录，不是封存证据；回答窗口本身在这一轮没有被走到，模型在连续受击期间是否作答仍无读数，重验运行见下一节。
+
+## 六之八十一、回答窗口的第二次夜间运行：窗口开了十九次，模型回答没有落地，僵尸杀死三次（2026-12-09，本机受控 1.20.1，run `da9f90aae9664eca89b494868cfcc932`）
+
+**背景**：六之八十的夜里，合成后的界面还开着，危险取消回答，本地保护没有一步可走；同一天补上了"界面开着时也开放回答窗口"（`bbd83e6`）。这一轮用同一夜间场景重验回答窗口，看模型的选择能否在连续受击期间落地。
+
+**环境与命令**：候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002` 与 TLS 终止点同前，检出 `bbd83e6`，normal 难度，24 步上限、700 秒等待、费用上限 5000：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-window2.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000 --goal-quantity 64
+```
+
+**读数**：run `da9f90aa…`，会话 `a0c9e8d3…`，server run-22。服务端日志 09:20:55 加入，09:21:00 `Set the time to 14000`，09:21:26、09:22:01、09:23:11 三次 `minekin was slain by Zombie`，09:23:12 离开。24 步、20 步确认、`stop_reason: PLAYER_DEAD`、`goal_met: false`、24 次模型调用、花费 69、额度拒绝 0；`danger_window: {"calls": 19, "damage_tolerated": 2}`；世界读数接纳 248 帧、拒收 0、过期丢弃 0，`newest_admitted_tick: 3058`、`newest_day_time: 16626`；动作 ACCEPTED 37、STARTED 16、SUCCEEDED 18、拒收 0；停止回执 `asked: [160]`、`released: [160]`、`unconfirmed: []`、`input_release_failed: false`、`outcome: STOPPED_ON_REQUEST`。
+
+**步序**：第 1 步砍木确认（来源模型）。第 2 到 5 步本地后撤，目标僵尸，均确认，`model_refusal: CANCELLED`，分别移动 6.24、5.25、5.26、4.56 格；第 6 步后撤以 `INTERRUPTED / PLAYER_DEAD` 结束。第 7 步模型选择重生并确认。第 8 步本地后撤 `TIMEOUT`，结果 `UNKNOWN / RETREAT_NOT_CONFIRMED`，`survival_phase: recovering`，带 4 秒停留。第 9 到 14 步本地后撤，目标僵尸，均确认，`model_refusal: CANCELLED`，移动 16.15、4.72、5.26、5.27、4.61、5.46 格；第 15 步后撤以 `INTERRUPTED / PLAYER_DEAD` 结束。第 16 步模型选择重生并确认。第 17 步本地后撤 `TIMEOUT`，确认，`survival_phase: recovering`，移动 14.63 格。第 18 到 23 步本地后撤，目标史莱姆，均确认，`model_refusal: CANCELLED`，移动 6.27、4.27、4.27、4.27、4.27、12.93 格；第 24 步后撤以 `INTERRUPTED / PLAYER_DEAD` 结束，运行按 `PLAYER_DEAD` 停下。
+
+**判定**：这一次窗口确实开了，19 次带窗口的等待里，有 2 次在等待中掉过血并被放过；界面开着时无步可走的情形没有再出现。但模型的选择仍然一次也没有落在活着的身体上：所有来源为模型的步只有第 1 步砍木和第 7、16 步重生，21 个后撤步都是本地保护，`model_refusal` 绝大多数是 `CANCELLED`。窗口只放过了掉血这一个事实；同一个僵尸在每次等待里重新走进挥击距离，新的 `HOSTILE_CLOSED_IN` 仍然按原样取消等待，而它走进挥击距离总是发生在下一次受击之前。这个归因是从代码路径推出来的，文档只记了每次等待被取消，没有逐次记下取消它的是哪一个事实。结果是三次死亡，比六之八十的零次增加；本地后撤的步数也说明了等待被频繁截断。
+
+**修法与未声明**：同一天把窗口里"同一个敌人重新进入挥击距离"与掉血同样放过，按客户端给出的实体标识记住放过的敌人，窗口过期后只有集合之外的新敌人才取消等待，`danger_tolerated` 取代 `damage_tolerated`，死亡、死亡后的身体和低于记住血线的受击仍然随时取消，提交 `29ee857`；单元测试先红后绿，全量 4579 通过，pyright 0 错误。按实记录：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入。这一轮没有读到模型在连续受击期间的一次选择，三次死亡也说明窗口在派上用场之前就关闭了，重验运行见下一节。
+
+## 六之八十二、回答窗口的第三次夜间运行：模型第一次连续做完整条木镐前置链，危险一来仍然是本地后撤，窗口八次只放过一个事实（2026-12-09，本机受控 1.20.1，run `7d8e9ea1f7d544aeb920ccfd94e33614`）
+
+**背景**：六之八十一的同一天把"同一个敌人重新走进挥击距离"也纳入回答窗口（`29ee857`），按客户端实体标识记住放过的敌人，窗口过期后只有集合之外的新敌人才取消等待，计数改为 `danger_tolerated`。这一轮用同一夜间场景重验，看模型的选择能否在连续受击期间落地。
+
+**环境与命令**：候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002` 与 TLS 终止点同前，检出 `29ee857`，normal 难度，24 步上限、700 秒等待、费用上限 5000：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-window3.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000 --goal-quantity 64
+```
+
+**读数**：run `7d8e9ea1…`，会话 `5133ce4e…`，server run-23。服务端日志 09:52:42 加入，09:52:47 `Set the time to 14000`，09:56:36 `minekin was slain by Enderman`，09:57:34 `minekin was shot by Skeleton`，09:57:37 离开。17 步、15 步确认、`stop_reason: PLAYER_DEAD`、`goal_met: false`、18 次模型调用、花费 286、额度拒绝 0；`danger_window: {"calls": 8, "danger_tolerated": 1}`；世界读数接纳 534 帧、拒收 0、过期丢弃 0，`newest_admitted_tick: 6184`、`newest_day_time: 19775`；动作 ACCEPTED 18、STARTED 19、SUCCEEDED 9、拒收 0；停止回执 `asked: [157]`、`released: [157]`、`unconfirmed: []`、`input_release_failed: false`、`outcome: STOPPED_ON_REQUEST`。
+
+**步序**：第 1 步砍木、第 2 步拾取、第 3 步 4 块木板、第 4 步工作台、第 5 步关界面、第 6 步把工作台选到手上、第 7 到 9 步三次转身回瞄，全部来源模型、处境 `stable`、均确认。第 3、4 步的确认细节都写明 `gui_open: "true"`；第 5 步确认后 `screen_open: "false"`。第 10 步本地后撤（史莱姆，4 秒停留），`model_refusal: CANCELLED`，结果 `UNKNOWN / RETREAT_NOT_CONFIRMED`；第 11 步后撤确认，移动 16.02 格；第 12 步后撤确认，移动 16.41 格；第 13 步后撤以 `INTERRUPTED / PLAYER_DEAD` 结束。第 14 步模型选择重生并确认。第 15 步本地后撤 `TIMEOUT`，`recovering`，确认，移动 6.20 格；第 16 步后撤确认，移动 1.95 格；第 17 步后撤确认，移动 16.66 格。第 18 次模型调用等待 909 毫秒后在身体死亡时取消，文档留下一格 `HOLD`，处境 `dead`，运行按 `PLAYER_DEAD` 停下。
+
+**判定**：这一轮第一次读到模型完整做出木镐的前置链（砍木、拾取、木板、工作台、关界面、选到手上、回瞄），但全部发生在 `stable` 处境。史莱姆出现后的第一次等待没有窗口，因为上一步是模型步；之后的 8 次带窗口等待里，只有 1 次在等待中遇到并放过了危险事实（掉血或敌人重新进入挥击距离），其余 7 次在头三秒里没有遇到任何被计数的事实，取消发生在窗口关闭之后。也就是说，这一次绑住回答的不是放过哪些事实，而是窗口的三秒比模型调用和追击者的到达都短：等到危险落到读数上时，窗口已经关了。第三次修法（按标识放过重新进入挥击距离的敌人）在这一轮里成立但没有改变结局，模型在危险期间仍然一次选择也没有落地。两次死亡，比上一轮的三次少一次，但和六之八十的零次不可直接比较（那一轮没有进入连续受击）。按本卡的判据，模型的选择在连续受击期间至少落地一次没有达成。
+
+**按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥沿用候选输入。把窗口从三秒延长到覆盖模型调用的时长，属于用加超时换结果，本卡不做；三次修法后同一目标仍未达成，按卡面保留为设计问题，不放松任何安全边界。下一次给这个问题的设计决策另立卡片，见执行计划追加七十一。
