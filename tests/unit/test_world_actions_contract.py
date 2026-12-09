@@ -40,6 +40,7 @@ from minekin_core.domain.world_actions import (
     hotbar_slot_refusal,
     item_total,
     mine_target_refusal,
+    placement_cell_relative,
     reachable_food_items,
     reachable_weapons,
     seen_drops,
@@ -639,6 +640,26 @@ def test_the_same_neighbour_cell_stays_free_for_a_centered_player() -> None:
     assert use_target_refusal(
         reading(state=standing(x=0.5), aim=aimed_at(block(2, 64, 0, AimFace.WEST)))
     ).accepted
+
+
+def test_a_placement_cell_is_named_in_whole_blocks_from_the_feet_cell() -> None:
+    # Standing at (0.5, 64, 0.5), a use against the UP face of the block at
+    # (2, 63, 0) lands in (2, 64, 0) — two cells to the east, level with the feet.
+    obs = reading(state=standing(), aim=aimed_at(block(2, 63, 0, AimFace.UP)))
+    assert placement_cell_relative(obs) == (2, 0, 0)
+
+
+@pytest.mark.parametrize("face", [AimFace.NOT_READ, AimFace.UNKNOWN])
+def test_a_face_the_client_never_named_leaves_the_placement_cell_unknown(face: AimFace) -> None:
+    obs = reading(state=standing(), aim=aimed_at(block(2, 63, 0, face)))
+    assert placement_cell_relative(obs) is None
+
+
+def test_a_body_without_a_read_position_leaves_the_placement_cell_unknown() -> None:
+    # The default fixture reports no position: an unread origin is not the origin,
+    # and the summary must not pretend the cell is measured from (0, 0, 0).
+    obs = reading(state=HEALTHY, aim=aimed_at(block(2, 63, 0, AimFace.UP)))
+    assert placement_cell_relative(obs) is None
 
 
 def test_use_target_signature_names_the_aimed_target_and_reads_nothing_as_none() -> None:

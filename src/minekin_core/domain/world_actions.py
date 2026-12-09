@@ -362,6 +362,35 @@ def placement_target_in_self(observation: WorldObservationValue | None) -> bool:
     return cell is not None and cell in _occupied_cells(observation.self_state)
 
 
+def placement_cell_relative(
+    observation: WorldObservationValue | None,
+) -> tuple[int, int, int] | None:
+    """Where a placed block would land, in whole blocks from the feet cell.
+
+    The aimed block, its face and the body's own position are readings this side
+    already holds; subtracting them only re-expresses the placement cell relative
+    to the player, so an answerer can tell a cell it can use from the ones its own
+    body fills. `None` when the face is unnamed or the position is absent — an
+    unread origin is not the origin, and a cell measured from (0, 0, 0) would be
+    an invented coordinate.
+    """
+
+    if observation is None:
+        return None
+    aim = observation.aim
+    if aim is None or aim.block is None:
+        return None
+    cell = _placement_cell(aim.block)
+    position = observation.self_state
+    if cell is None or position.x is None or position.y is None or position.z is None:
+        return None
+    return (
+        cell[0] - math.floor(position.x),
+        cell[1] - math.floor(position.y),
+        cell[2] - math.floor(position.z),
+    )
+
+
 def use_target_refusal(observation: WorldObservationValue | None) -> ActionRefusalDecision:
     """The use key may only fire on something the crosshair actually reports.
 
