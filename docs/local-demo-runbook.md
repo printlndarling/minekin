@@ -1757,3 +1757,21 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night
 **读数**：run `2948217e…`，会话 `06e37419…`，server `run-15`。9 步、8 步 CONFIRMED、`stop_reason: PLAYER_DEAD`、`goal_met: false`、10 次模型调用、花费 226、额度拒绝 0。世界读数接纳 187 帧、拒收 0 帧、过期丢弃 0 帧；停止回执 `asked: [159]`、`released: [159]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。第 1 步砍木确认（tick 420→618）；第 2 步拾取确认（618→739，`details.steps: 1`）；第 3 步合出 4 块木板（739→937），第 4 步合出工作台（937→1388），第 5 步关闭界面（1388→1498），都确认；第 6、7 步转身确认（1498→1806→1993）；第 8 步本地后撤，`model_refusal: CANCELLED`，移动 14.53 格，读数里没有可见敌人（2059→2136）；第 9 步后撤 UNKNOWN/`RETREAT_NOT_CONFIRMED`（2257→2356），身体死亡，运行按 `PLAYER_DEAD` 停下。上一发在同一场景的第 2、4 步都停在 20.000 度、差 6.968 度；这一发拾取一次确认，随后走到了工作台。
 
 **按实与不声明**：这一发用的是拾取修复本身，不含当日合并的受击中断卡（分支从合并前的 main 开出），所以第 8、9 步的受击不会出现新的按名中断。运行文档不记录一条瞄准发了几次，重发本身由单元测试钉住；活体读到的是拾取确认和随后的两次合成，上一发的两次失败与这一发的一次确认是同一场景的对照。夜间生存仍未证明，身体在第 9 步死亡；这是普通本地运行记录，不是封存证据。下一卡在合并后的 main 上再跑同一夜间场景，读取非豁免动作执行期间是否出现按名字的受击中断，见执行计划追加六十六。
+
+## 六之七十六、受击中断在合并后的检出上再跑：新出口仍未出现，另读到时间时段读错时钟（2026-12-08 深夜，本机受控 1.20.1，run `f0dd23970d5f465b8a80a17a3e22225f`）
+
+**背景**：六之七十五的检出不含当日合并的受击中断卡；这一轮在含受击中断卡（#18）与拾取修复（#19）的检出上再跑同一夜间场景，读取非豁免动作执行期间是否出现 `INTERRUPTED / DAMAGE_TAKEN` 或 `INTERRUPTED / HOSTILE_CLOSED_IN`，并回到心智选择。
+
+**环境**：沿用六之七十五的候选输入文件、`minekin-local-demo2` 卷、Kin `kin-3x3-fresh-20261002`、`MINEKIN_DOMAIN_TIME_PHASE="5:night"` 与 TLS 终止点，难度 normal，24 步上限、700 秒等待、费用上限 5000。命令：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls MINEKIN_DOMAIN_TIME_PHASE="5:night" uv run python tools/run_real_model_demo.py --log .tmp/model-run-damage-live.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 24 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000
+```
+
+**读数**：run `f0dd2397…`，会话 `fc8aec91…`，server `run-16`。24 步、20 步 CONFIRMED、`stop_reason: STEP_BUDGET_SPENT`、`goal_met: false`、24 次模型调用、花费 306、额度拒绝 0。世界读数接纳 351 帧（最新 tick 4225）、拒收 0 帧、过期丢弃 0 帧；动作计数 ACCEPTED 33、STARTED 31、SUCCEEDED 12，`actions_applied: 33`、`actions_refused: 0`；停止回执 `asked: [163]`、`released: [163]`、`unconfirmed: []`，`input_release_failed: false`，`outcome: STOPPED_ON_REQUEST`。第 1 步砍木确认；第 2 步拾取确认（`details.steps: 1`）；第 3 步合出 4 块木板、第 4 步合出工作台、第 5 步关界面，均确认；第 6、7 步转身；第 8 步移动 UNKNOWN/`MOVE_NOT_CONFIRMED`（距目标 0.73 格，窗口用尽）；第 9 步转身。第 10 到 13 步是模型超时后的本地后撤，均确认，移动 11.48、16.23、16.12、16.05 格；第 14 步本地后撤 `INTERRUPTED / PLAYER_DEAD`；第 15 步模型选择重生并确认；第 16 步后撤 UNKNOWN/`RETREAT_NOT_CONFIRMED`；第 17、18 步后撤确认，16.58、13.17 格；第 19 到 21 步朝蜘蛛后撤，确认，16.05、5.56、4.42 格；第 22 步后撤 `INTERRUPTED / PLAYER_DEAD`；第 23 步重生确认；第 24 步后撤确认，14.85 格。服务端日志：07:02:55 `minekin was slain by Zombie`，07:03:39 `minekin was slain by Spider`。
+
+**判定**：新出口没有出现。整份运行文档里没有 `DAMAGE_TAKEN` 或 `HOSTILE_CLOSED_IN`；受击落在按设计豁免的后撤里（第 14、22 步由死亡结束），其余危险时刻是模型超时、由本地保护后撤；第 1 到 9 步没有受伤，新出口没有机会。这条活体格仍记为未取得，按队列不再重跑同一场景。
+
+**同一次运行读出的时间缺陷**：服务端在第 5 秒执行 `Set the time to 14000`（服务端日志第 106 行），世界从此时起是夜里；观测里的 `game_tick` 却从 401 走到 4225，没有跳到 14000。桥取的是 `client.world.getTime()`，这是世界年龄，不是白天时钟。`daylight.time_of_day` 用世界年龄算时段，`time_of_day(4225)` 读作 `day`，所以这一发夜间运行里，模型摘要的 `time_of_day` 是 `day`；用同一时段设置的其他夜间运行同样如此。改法：桥另报 `client.world.getTimeOfDay()`（0 到 23999 的白天时钟），心智用白天时钟算时段；`game_tick` 仍用于读数的新旧和过期判断，意义不变。下一卡 `S4-TIME-OF-DAY-READS-THE-SKY-001`，见执行计划追加六十七。
+
+**按实与不声明**：这是普通本地运行记录，不是封存证据；候选桥字节沿用既有候选，没有重新登记。受击中断的活体格、夜间庇护与战斗能力都未取得；时间缺陷的修复尚未落地，只用这一发的读数与服务端日志指认。
