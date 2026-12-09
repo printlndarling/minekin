@@ -121,6 +121,35 @@ def _attackable_hostile_ids(reading: WorldObservationValue) -> frozenset[str]:
     )
 
 
+def hostiles_closed_in(
+    decided_on: WorldObservationValue | None,
+    latest: WorldObservationValue | None,
+) -> frozenset[str]:
+    """The hostiles a swing could reach that the earlier reading did not have, by id.
+
+    Split out of `danger_reason` because one caller needs this fact on its own: the
+    answer window tolerates the bodies it has already let pass, so it needs the
+    identifiers rather than a yes or no, and a newer reading names only one reason, so
+    damage and a closing body arriving together would otherwise hide the body. A
+    generation change is the loop's own invalidation, not this fact.
+    """
+
+    if decided_on is None or latest is None:
+        return frozenset()
+    if latest.generation != decided_on.generation:
+        return frozenset()
+    return _attackable_hostile_ids(latest) - _attackable_hostile_ids(decided_on)
+
+
+def hostile_closed_in(
+    decided_on: WorldObservationValue | None,
+    latest: WorldObservationValue | None,
+) -> bool:
+    """Whether a hostile a swing could reach was not on the earlier reading."""
+
+    return bool(hostiles_closed_in(decided_on, latest))
+
+
 def danger_reason(
     decided_on: WorldObservationValue | None,
     latest: WorldObservationValue | None,
@@ -147,7 +176,7 @@ def danger_reason(
         return DANGER_BODY_DEAD
     if latest.self_state.health < decided_on.self_state.health:
         return DAMAGE_TAKEN
-    if _attackable_hostile_ids(latest) - _attackable_hostile_ids(decided_on):
+    if hostile_closed_in(decided_on, latest):
         return HOSTILE_CLOSED_IN
     return ""
 
