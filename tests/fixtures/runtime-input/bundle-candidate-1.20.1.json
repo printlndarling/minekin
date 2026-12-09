@@ -37,10 +37,10 @@
       "name": "minekin-bridge",
       "kind": "bridge",
       "verification": "sha256",
-      "digest": "5b9bdee5a4cb84fa18f6ab18910e487633f94ab1a3010d98c15d76d618455b34",
-      "size": 1499059,
+      "digest": "af0e9ffb0da91d55874d30046a191b411fa21e732e20d1855d00b422763d0ce9",
+      "size": 1499604,
       "source": "workspace:bridge-1201",
-      "source_digest": "679ba98895c492392225c3524fc6986a5e169238deb9bc47778c36cfcf0e326a",
+      "source_digest": "d0e4e67e23aec3342d8f9b063694c29572b0f536e083be6b0ce81354e3cc8224",
       "license": "NOASSERTION"
     }
   ]

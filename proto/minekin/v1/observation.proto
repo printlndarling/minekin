@@ -367,4 +367,10 @@ message WorldObservation {
   // says nothing fresh — never "nobody hurt the Kin".
   optional HurtSource hurt = 11;
   reserved 12;
+  // The client's day clock (`ClientWorld.getTimeOfDay()`, 0 to 23999).
+  // Deliberately separate from `game_tick`: that is the world age
+  // (`getTime()`), which `/time set` does not move. A reader that banded the
+  // age as a time of day named `day` in a world the server had set to night.
+  // Absent means the Bridge did not report the sky's clock.
+  optional uint64 day_time = 13;
 }

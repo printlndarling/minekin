@@ -357,3 +357,24 @@ def test_admitted_death_survives_a_newer_live_frame_without_counting_rejected_fr
     assert admit(store, replace(dead, game_tick=105))
     assert store.death_count == 2
     assert store.last_death_tick == 105
+
+
+def test_the_store_document_names_the_newest_day_clock_beside_the_age() -> None:
+    """The run document already reports the newest admitted tick (the world age); the day
+    clock is a different fact and has to be readable there too, or a night run cannot show
+    what time the sky was from its own record."""
+
+    store = WorldObservationStore(expected_generation=1)
+    assert admit(store, replace(reading(100), day_time=13_900)) is True
+    assert admit(store, replace(reading(101), day_time=14_000)) is True
+
+    document = store.as_document()
+    assert document["newest_admitted_tick"] == 101
+    assert document["newest_day_time"] == 14_000
+
+
+def test_a_store_that_never_saw_a_day_clock_reports_none() -> None:
+    store = WorldObservationStore(expected_generation=1)
+    assert admit(store, reading(100)) is True
+
+    assert store.as_document()["newest_day_time"] is None

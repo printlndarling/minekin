@@ -551,3 +551,21 @@ def test_an_over_long_hurt_field_falls_back_while_the_record_stands() -> None:
     assert reading.hurt is not None
     assert reading.hurt.attacker_type == "minecraft:player"
     assert reading.hurt.source_type == ""
+
+
+def test_the_day_clock_is_decoded_beside_the_world_age() -> None:
+    """`day_time` is the client's day clock (`getTimeOfDay()`), a different fact from
+    `game_tick` (the world age): `/time set` moves the first without moving the second, and
+    the mind's band name has to come from the first."""
+
+    reading = decode_world_observation(wire_observation(day_time=14_000))
+
+    assert reading.game_tick == 100
+    assert reading.day_time == 14_000
+
+
+def test_a_reading_that_never_reported_a_day_clock_holds_none() -> None:
+    """The honest absence: an older Bridge does not say what time the sky was, and the mind
+    must not band the world age in its place."""
+
+    assert decode_world_observation(wire_observation()).day_time is None

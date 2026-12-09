@@ -1,9 +1,10 @@
-"""Time-of-day names over the absolute world clock the client reports.
+"""Time-of-day names over the client's day clock.
 
-`WorldObservation.game_tick` is the client world's own time (`ClientWorld.getTime()`): the
-count of ticks since the world was made, repeating a 24000-tick day cycle. That reading is the
-whole clock a player has — the sky darkening, not a hidden schedule — so naming the band is a
-look at public state, and the number itself stays untouched beside the name.
+The input is `WorldObservation.day_time` (`ClientWorld.getTimeOfDay()`, 0 to 23999): the
+sky's own phase of the day, which `/time set` moves. It is deliberately not `game_tick` (the
+world age, `getTime()`): the age keeps counting through a `/time set`, so a band computed
+from it named `day` in a world the server had set to night (run `f0dd2397…`, 2026-12-08).
+A reading that never reported the day clock gets no band; the age is not a stand-in.
 
 The bands are the vanilla sky's own: full day until 12000, dusk to 13000 (shade is already dark
 enough for hostiles to spawn in it), night to 23000, dawn back to day at 24000/0. These are
@@ -22,15 +23,15 @@ NIGHT_START_TICK: Final = 13_000
 DAWN_START_TICK: Final = 23_000
 
 
-def time_of_day(game_tick: int | None) -> str | None:
-    """The named band this world tick falls in, or None when the reading never happened.
+def time_of_day(day_time: int | None) -> str | None:
+    """The named band this day-clock tick falls in, or None when the sky was never read.
 
-    The tick is taken modulo the day cycle, so a world that has run for several in-game days
-    reads exactly as a fresh one at the same time of day.
+    The day clock is the sky's 0-to-23999 cycle; a value with whole cycles added is taken
+    modulo, which is the sky's own wrap rather than a licence to pass a world age.
     """
-    if game_tick is None:
+    if day_time is None:
         return None
-    phase = game_tick % DAY_CYCLE_TICKS
+    phase = day_time % DAY_CYCLE_TICKS
     if phase < SUNSET_START_TICK:
         return "day"
     if phase < NIGHT_START_TICK:
