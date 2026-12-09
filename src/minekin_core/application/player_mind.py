@@ -1604,7 +1604,11 @@ class PlayerMind:
         )
 
     def _imminent_protection(
-        self, feasible: tuple[str, ...], reading: WorldObservationValue
+        self,
+        feasible: tuple[str, ...],
+        reading: WorldObservationValue,
+        *,
+        wide: bool = False,
     ) -> str | None:
         """The one step local code may take without a decision, or `None`.
 
@@ -1618,11 +1622,24 @@ class PlayerMind:
         spot the last death proved deadly, and the model has just missed the window to
         choose. The step is still the retreat skill's own: a named hold, released through
         the same named exit, confirmed only by a later reading that the body moved.
+
+        `wide` is the wait-between-ask-and-answer's own edge, and only that caller passes
+        it: while a call is in flight the body may answer any hostile the client renders
+        inside the threat range the offer already named, not only one a swing could reach.
+        The 2026-12-09 third live run is why: a slime crossed five blocks at walking pace
+        while the call ran, and the body stood until the hit because this row waited for
+        swing reach. The delivered-answer boundary keeps the narrow row — a distant threat
+        the model may have decided to handle is not a reason to discard its answer.
         """
 
         if "retreat" not in feasible:
             return None
-        if self.recent_damage or self.just_respawned or attackable_hostile(reading) is not None:
+        if (
+            self.recent_damage
+            or self.just_respawned
+            or attackable_hostile(reading) is not None
+            or (wide and nearest_hostile(reading) is not None)
+        ):
             return "retreat"
         return None
 
@@ -2380,7 +2397,7 @@ class PlayerMind:
                 return None
             self.observe(reading)
             feasible = self._protection_feasible(reading)
-            skill = self._imminent_protection(feasible, reading)
+            skill = self._imminent_protection(feasible, reading, wide=True)
             if skill is None:
                 return None
             plan, reason, honoured = self._call_for(skill, reading, {})

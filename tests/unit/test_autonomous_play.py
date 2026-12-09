@@ -2503,6 +2503,132 @@ def test_an_in_reach_hostile_moves_the_body_while_the_model_call_is_still_in_fli
     assert result.steps[2].intent.model_refusal == ""
 
 
+def test_a_visible_hostile_outside_swing_reach_moves_the_body_while_the_call_is_in_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The 2026-12-09 third live run: a slime walked up from five blocks while the model
+    call ran, hit the Kin, and the body kept standing until a swing could reach it. The
+    offer already named a retreat for any hostile the client renders inside the eight-block
+    threat range, but the wait's gate asked only for swing reach, so the two disagreed and
+    the body waited for a hit. A hostile in sight is now the trigger: retreat turns away
+    from it and leaves at once, and the answer that lands afterwards is still judged against
+    the newest reading."""
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(autonomous_play, "monotonic", lambda: clock["now"])
+    far = replace(ZOMBIE, relative_x=5.5)
+    ask = reading(health=16.0, entities=(far,))
+    stage = Stage(ask)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class GatedProvider:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            stage.current = reading(tick=130, health=16.0, entities=(far,))
+            self.started.set()
+            self.release.wait(timeout=5)
+            return _face_the_threat()
+
+    provider = GatedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), goal=None)
+
+    async def scenario() -> AutonomousRun:
+        loop_task = asyncio.create_task(
+            run_autonomous_loop(
+                mind=mind,
+                skills=skills,
+                observations=stage,
+                authority=AUTHORITY,
+                step_budget=2,
+                timeout_ns=DEFAULT_STEP_TIMEOUT_NS,
+            )
+        )
+        try:
+            for _ in range(200):
+                if provider.started.is_set() and skills.ran:
+                    break
+                await asyncio.sleep(0.01)
+            assert provider.started.is_set(), "the model call never started"
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "a visible hostile outside swing reach did not move the body during the call"
+            )
+            provider.release.set()
+            return await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            provider.release.set()
+
+    result = asyncio.run(scenario())
+
+    assert [name for name, _ in skills.ran] == ["retreat", "turn_to"]
+    assert result.steps[0].intent.source == "local_reflection"
+    assert result.steps[1].intent.source == "model"
+
+
+def test_a_hostile_beyond_the_threat_range_leaves_the_body_to_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The widened trigger stops at the offer's own edge: eight blocks is what the client
+    rendering a threat in sight means, and a body outside it has no bearing to take. The
+    wait takes no step and the model's answer is the only one that runs."""
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(autonomous_play, "monotonic", lambda: clock["now"])
+    far = replace(ZOMBIE, relative_x=9.0)
+    ask = reading(health=16.0, entities=(far,))
+    stage = Stage(ask)
+    skills = TapeSkills(stage, {"retreat": confirmed(), "turn_to": confirmed()})
+
+    class GatedProvider:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            stage.current = reading(tick=130, health=16.0, entities=(far,))
+            self.started.set()
+            self.release.wait(timeout=5)
+            return _face_the_threat()
+
+    provider = GatedProvider()
+    mind = mind_for(provider, CostLedger(run_cost_cap=CAP), goal=None)
+
+    async def scenario() -> AutonomousRun:
+        loop_task = asyncio.create_task(
+            run_autonomous_loop(
+                mind=mind,
+                skills=skills,
+                observations=stage,
+                authority=AUTHORITY,
+                step_budget=2,
+                timeout_ns=DEFAULT_STEP_TIMEOUT_NS,
+            )
+        )
+        try:
+            for _ in range(200):
+                if provider.started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert provider.started.is_set(), "the model call never started"
+            await asyncio.sleep(0.1)
+            assert skills.ran == [], (
+                "a hostile outside the eight-block threat range moved the body during the call"
+            )
+            provider.release.set()
+            return await asyncio.wait_for(loop_task, timeout=5)
+        finally:
+            provider.release.set()
+
+    result = asyncio.run(scenario())
+
+    assert [name for name, _ in skills.ran] == ["turn_to", "turn_to"]
+    assert [step.intent.source for step in result.steps] == ["model", "model"]
+
+
 def test_new_damage_still_takes_a_protection_step_inside_the_in_reach_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2568,12 +2694,13 @@ def test_new_damage_still_takes_a_protection_step_inside_the_in_reach_interval(
     assert result.steps[1].intent.source == "local_reflection"
 
 
-def test_a_hostile_closing_into_reach_still_takes_a_step_inside_the_in_reach_interval(
+def test_a_hostile_closing_into_reach_still_takes_a_step_inside_the_visible_interval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """New damage and a newly closed-in hostile keep their immediate step. A hostile in
-    threat range but outside swing reach when the model was asked is a new fact when it
-    arrives inside reach, and the cadence does not hold it back."""
+    sight at five blocks takes the first visible-threat step at once, and the cadence holds
+    the next unchanged sight back; when the same body closes into swing reach, that is a new
+    fact and it goes at once, inside the cadence."""
 
     clock = {"now": 100.0}
     monkeypatch.setattr(autonomous_play, "monotonic", lambda: clock["now"])
@@ -2611,21 +2738,24 @@ def test_a_hostile_closing_into_reach_still_takes_a_step_inside_the_in_reach_int
         )
         try:
             for _ in range(200):
-                if provider.started.is_set():
+                if provider.started.is_set() and skills.ran:
                     break
                 await asyncio.sleep(0.01)
             assert provider.started.is_set(), "the model call never started"
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "a hostile in sight at five blocks did not take the first step at once"
+            )
             await asyncio.sleep(0.1)
-            assert skills.ran == [], (
-                "a hostile outside swing reach was answered before it closed in"
+            assert [name for name, _ in skills.ran] == ["retreat"], (
+                "an unchanged visible fact took a second step inside the cadence"
             )
             stage.current = reading(tick=140, health=16.0, entities=(near,))
             for _ in range(200):
-                if skills.ran:
+                if len(skills.ran) >= 2:
                     break
                 await asyncio.sleep(0.01)
-            assert skills.ran and skills.ran[0][0] == "retreat", (
-                "a hostile closing into reach was held back by the in-reach cadence"
+            assert [name for name, _ in skills.ran] == ["retreat", "retreat"], (
+                "a hostile closing into reach was held back by the visible-threat cadence"
             )
             provider.release.set()
             return await asyncio.wait_for(loop_task, timeout=5)
@@ -2634,7 +2764,10 @@ def test_a_hostile_closing_into_reach_still_takes_a_step_inside_the_in_reach_int
 
     result = asyncio.run(scenario())
 
-    assert result.steps[0].intent.source == "local_reflection"
+    assert [step.intent.source for step in result.steps[:2]] == [
+        "local_reflection",
+        "local_reflection",
+    ]
 
 
 def test_the_in_reach_step_interval_is_one_answer_window() -> None:
