@@ -126,6 +126,7 @@ def reading(
     health: float = 20.0,
     aim: AimTargetValue | None = None,
     entities: tuple[EntityCandidate, ...] = (),
+    gui: GuiScreenValue | None = None,
 ) -> WorldObservationValue:
     return WorldObservationValue(
         generation=1,
@@ -150,7 +151,7 @@ def reading(
         ),
         visible_entities=entities,
         mining=None,
-        gui=None,
+        gui=gui,
     )
 
 
@@ -1225,6 +1226,39 @@ def test_a_hostile_closing_in_still_cuts_the_windowed_wait() -> None:
     assert [name for name, _ in skills.ran] == ["retreat", "retreat"]
     assert result.steps[1].intent.source == "local_reflection"
     assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 0}
+
+
+def test_a_standing_screen_opens_the_window_because_the_protection_cannot_move() -> None:
+    """The 2026-12-09 window run: a craft left its screen open, a hostile came during the
+    next wait, the answer was cancelled, and the protection had no retreat to take through
+    a window, so the run stopped on CANCELLED with nothing moved. While a screen stands,
+    the wait is the only place a step can come from: damage inside the window is
+    tolerated and the model's own close_screen runs."""
+
+    screen = GuiScreenValue(screen_id="", sync_id=7)
+    stage = Stage(reading(tick=100, health=16.0, gui=screen))
+    skills = TapeSkills(stage, {"close_screen": confirmed()})
+
+    class ScreenProvider:
+        def decide(self, request: object, *, abort: Callable[[], bool] | None = None) -> Decision:
+            del request, abort
+            stage.current = reading(tick=140, health=12.0, gui=screen)
+            return Decision(
+                skill_id="close_screen",
+                reason="close the screen before the next move",
+                intent_generation=1,
+                arguments={},
+            )
+
+    mind = mind_for(ScreenProvider(), CostLedger(run_cost_cap=CAP), goal=None)
+    result = run(stage, skills, mind, step_budget=1)
+
+    assert [name for name, _ in skills.ran] == ["close_screen"]
+    step = result.steps[0]
+    assert step.intent.source == "model"
+    assert step.intent.model_refusal == ""
+    assert step.outcome.result is ActionResultClass.CONFIRMED
+    assert result.as_document()["danger_window"] == {"calls": 1, "damage_tolerated": 1}
 
 
 def test_death_still_cuts_the_windowed_wait() -> None:

@@ -99,13 +99,17 @@ PAUSE_DECISION_DISCARDED: Final = "DECISION_DISCARDED"
 PAUSE_POLL_S: Final = 0.2
 
 #: How long a model wait may outlive damage taken, once the local protection's retreat has
-#: just been confirmed. The 2026-12-09 shelter run showed the failure this answers: a
-#: pursuer hit during every wait, each answer was cancelled, eight local retreats walked,
-#: and the model was never heard. One wait per protection step may now run through the
-#: hits that step was answering, for this many seconds measured from the ask; a later hit,
-#: a hostile entering swing reach, and a death still end the wait. The bound is the same
-#: scale as the respawn decision's shortened timeout, and it caps how long the body may
-#: stand still under attack while the model thinks.
+#: just been confirmed, or while a screen stands that the protection cannot move through.
+#: The 2026-12-09 shelter run showed the failure this answers: a pursuer hit during every
+#: wait, each answer was cancelled, eight local retreats walked, and the model was never
+#: heard. The window run then showed the second half: a craft left its screen open, a
+#: hostile arrived during the next wait, the answer was cancelled, and the protection had
+#: no retreat to take through the window, so the run stopped on CANCELLED with nothing
+#: moved. One wait per protection step, and any wait while a screen stands, may now run
+#: through the hits it was already answering, for this many seconds measured from the
+#: ask; a later hit, a hostile entering swing reach, and a death still end the wait. The
+#: bound is the same scale as the respawn decision's shortened timeout, and it caps how
+#: long the body may stand still under attack while the model thinks.
 DANGER_ANSWER_WINDOW_S: Final = 3.0
 
 
@@ -520,13 +524,16 @@ async def run_autonomous_loop(
             stop_reason = NO_FRESH_OBSERVATION
             break
 
-        # The answer window opens only off a confirmed local protection retreat. Its
-        # first hit is tolerated for `DANGER_ANSWER_WINDOW_S`; the floor it records lets
-        # a later hit still cut the wait, and lets the answer that was bought through
-        # the tolerated hit be applied after the window closed without the same hit
-        # being counted twice.
+        # The answer window opens off a confirmed local protection retreat, and while a
+        # screen stands: a window holds the input, so the protection has no retreat to
+        # take and the wait is the only place a step can come from. Its first hit is
+        # tolerated for `DANGER_ANSWER_WINDOW_S`; the floor it records lets a later hit
+        # still cut the wait, and lets the answer that was bought through the tolerated
+        # hit be applied after the window closed without the same hit being counted twice.
         window_end = (
-            monotonic() + DANGER_ANSWER_WINDOW_S if _protection_step_confirmed(steps) else None
+            monotonic() + DANGER_ANSWER_WINDOW_S
+            if _protection_step_confirmed(steps) or (reading is not None and screen_open(reading))
+            else None
         )
         window_floor: list[float | None] = [None]
         window_tolerated: list[bool] = [False]
