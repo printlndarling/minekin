@@ -4227,6 +4227,156 @@ def test_the_model_answer_list_keeps_the_newest_and_counts_the_rest() -> None:
     assert document["model_answers_omitted"] == total - RECENT_MODEL_ANSWERS_LIMIT
 
 
+def test_the_answer_record_keeps_the_commitment_and_close_the_model_attached() -> None:
+    """The ledger row a revision writes names the event it replaces, not the answer that
+    wrote it. The answer record is where that generation can be named, so it keeps what
+    the model attached, as it read. This cell does not judge the candidate; the session
+    layer does, and its refusal sits in the same entry."""
+
+    commitment = {
+        "text": "place the table, then gather more logs",
+        "due": "before dark",
+        "evidence_ref": "tick=120;generation=1",
+        "supersedes": "event-commitment-9",
+    }
+    close = {
+        "ref": "event-commitment-9",
+        "outcome": "fulfilled",
+        "evidence_ref": "tick=121;generation=1",
+    }
+    mind, _ = mind_with(
+        Decision(
+            skill_id="use_target",
+            reason="place the table",
+            intent_generation=1,
+            commitment=commitment,
+            close_commitment=close,
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    intent = mind.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
+
+    assert intent.kind is MindDecisionKind.INTENT
+    answers = cast(list[dict[str, object]], mind.as_document()["recent_model_answers"])
+    assert answers[0]["commitment"] == commitment
+    assert answers[0]["close_commitment"] == close
+
+
+def test_the_answer_record_clips_an_over_long_commitment_instead_of_dropping_it() -> None:
+    """The record is a window on what was asked, not the gate that judges it: an over-long
+    intention is still shown, clipped with the reader's ellipsis, so a refusal can be
+    explained by the answer that earned it."""
+
+    from minekin_core.domain.commitment import MAX_COMMITMENT_CHARS
+
+    commitment = {
+        "text": "x" * (MAX_COMMITMENT_CHARS + 60),
+        "due": "y" * (MAX_COMMITMENT_CHARS + 60),
+        "evidence_ref": "tick=120;generation=1",
+    }
+    mind, _ = mind_with(
+        Decision(
+            skill_id="use_target",
+            reason="place the table",
+            intent_generation=1,
+            commitment=commitment,
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    intent = mind.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
+
+    assert intent.kind is MindDecisionKind.INTENT
+    answers = cast(list[dict[str, object]], mind.as_document()["recent_model_answers"])
+    kept = cast(dict[str, object], answers[0]["commitment"])
+    text = cast(str, kept["text"])
+    due = cast(str, kept["due"])
+    assert len(text) == MAX_COMMITMENT_CHARS
+    assert text.endswith("…")
+    assert len(due) == MAX_COMMITMENT_CHARS
+    assert due.endswith("…")
+    assert kept["evidence_ref"] == "tick=120;generation=1"
+
+
+def test_the_answer_record_carries_a_malformed_commitment_as_it_read() -> None:
+    """A field of the wrong shape is the gate's to refuse by name; the record keeps it as
+    it read so the refusal is attributable, instead of quietly dropping the only trace
+    the run document would have of it."""
+
+    mind, _ = mind_with(
+        Decision(
+            skill_id="use_target",
+            reason="place the table",
+            intent_generation=1,
+            commitment="remember this",
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    intent = mind.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
+
+    assert intent.kind is MindDecisionKind.INTENT
+    answers = cast(list[dict[str, object]], mind.as_document()["recent_model_answers"])
+    assert answers[0]["commitment"] == "remember this"
+
+
+def test_a_refused_answer_keeps_its_commitment_in_the_record_though_it_rides_nothing() -> None:
+    """The refusal kills the intent's carry, not the evidence of what was asked. A later
+    reader can then tell 'the model tried to revise' from 'the model never did', which
+    the ledger alone cannot say because a refused answer earns no verdict there."""
+
+    commitment = {"text": "come back later", "evidence_ref": "tick=120;generation=1"}
+    close = {"ref": "event-1", "outcome": "abandoned", "evidence_ref": "tick=120;generation=1"}
+    mind, _ = mind_with(
+        Decision(
+            skill_id="mine_diamonds",
+            reason="why not",
+            intent_generation=1,
+            commitment=commitment,
+            close_commitment=close,
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    intent = mind.next_intent(reading(aim=block_aim(), items=((0, PLANKS, 5),)))
+
+    assert intent.kind is MindDecisionKind.HOLD
+    assert intent.commitment is None
+    assert intent.close_commitment is None
+    answers = cast(list[dict[str, object]], mind.as_document()["recent_model_answers"])
+    assert answers[0]["outcome"] == "refused"
+    assert answers[0]["commitment"] == commitment
+    assert answers[0]["close_commitment"] == close
+
+
+def test_an_answer_without_a_commitment_adds_no_fields_to_its_record() -> None:
+    """Most answers attach nothing, and their records keep the shape every reader of the
+    tail already expects: the two commitment fields appear only when one was read."""
+
+    mind, _ = mind_with(
+        Decision(
+            skill_id="turn_to",
+            reason="face it",
+            intent_generation=1,
+            arguments={"yaw_degrees": 0.0, "pitch_degrees": 30.0},
+        ),
+        policy=DecisionPolicy.MODEL,
+    )
+
+    intent = mind.next_intent(reading())
+
+    assert intent.kind is MindDecisionKind.INTENT
+    answers = cast(list[dict[str, object]], mind.as_document()["recent_model_answers"])
+    assert set(answers[0]) == {
+        "skill",
+        "arguments",
+        "reason",
+        "intent_generation",
+        "outcome",
+    }
+
+
 # ------------------------------------------------------- the place spoor and the move_to offer
 
 
