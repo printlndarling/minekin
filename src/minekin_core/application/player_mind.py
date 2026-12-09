@@ -431,6 +431,13 @@ def crafting_grid_side(reading: WorldObservationValue) -> int:
 #: spot one of the last few steps concluded at, not a survey of everywhere the Kin has been.
 RECENT_PLACES_LIMIT: Final = 4
 
+#: How many of the run's model calls the document carries in full. `last_model_call` only
+#: remembered the newest one, so a call the danger watch cancelled -- which leaves no step --
+#: took its elapsed time and outcome with it. A bounded tail is enough to read a run's last
+#: stretch of asking without turning the document into an unbounded call log; older calls
+#: are counted in `model_calls_omitted`.
+RECENT_MODEL_CALLS_LIMIT: Final = 32
+
 
 def place_of_reading(reading: WorldObservationValue | None) -> dict[str, int] | None:
     """Where one reading says the body stood, at block granularity, or None.
@@ -3033,6 +3040,13 @@ class PlayerMind:
             "model_calls": self.ledger.calls,
             "model_spent_micro": self.ledger.spent,
             "model_cap_refusals": self.ledger.cap_refusals,
+            # The tail of the run's call records, including the calls the danger watch
+            # cancelled. A cancelled call leaves no step, so without this list its elapsed
+            # time and outcome would be gone by the time the run document is written.
+            "recent_model_calls": [
+                record.as_document() for record in self.ledger.records[-RECENT_MODEL_CALLS_LIMIT:]
+            ],
+            "model_calls_omitted": max(0, len(self.ledger.records) - RECENT_MODEL_CALLS_LIMIT),
             # The newest call's redacted diagnostics -- attempts, the per-attempt budget,
             # elapsed time, the failed phase and the reason -- so a run that stopped on a
             # model failure carries the facts a timeout claim has to stand on instead of
