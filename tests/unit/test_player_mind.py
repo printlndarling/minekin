@@ -2820,6 +2820,30 @@ def test_a_health_drop_is_a_hit_even_with_nothing_in_view() -> None:
     assert mind.next_intent(recovered).skill == "break_seen_block"
 
 
+def test_a_hostile_in_sight_is_local_protection_while_the_model_thinks() -> None:
+    """The 2026-12-09 third live run: the wait between ask and answer is where the Kin stood
+    still while a slime crossed the five blocks at walking pace and hit it. The offer names
+    retreat for any rendered hostile inside the eight-block threat range, but the local row
+    read only swing reach, so the wait ignored what the offer had already named. The local
+    row now reads the offer's own edge: the step the wait takes is the step the offer named."""
+
+    mind, _ = mind_with()
+    intent = mind.protection_intent(reading(entities=(slime(at=5.5),)))
+
+    assert intent is not None
+    assert intent.skill == "retreat"
+    assert intent.source == DECISION_FROM_LOCAL
+
+
+def test_a_hostile_beyond_the_threat_range_is_not_local_protection() -> None:
+    """The widened row stops where the offer stops: a body outside the eight blocks is one
+    the client does not render as in sight, and a retreat without a visible threat has no
+    bearing to take. The model keeps that judgement alone."""
+
+    mind, _ = mind_with()
+    assert mind.protection_intent(reading(entities=(slime(at=9.0),))) is None
+
+
 def test_a_respawn_makes_the_next_step_off_the_respawn_point() -> None:
     """The 2026-10-05 soak: 37 deaths in one night, every respawn back into the same camp
     with nothing hostile rendered between the hops -- the reading offered another scan and

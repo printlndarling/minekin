@@ -2017,3 +2017,23 @@ MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls uv run python tools/run_real_model
 **判定**：这次运行从白天跑到夜间（最后一步的结果读数是 tick=13371，主世界 13000 之后是夜间），没有因为会话层缺陷停下；停下的是模型调用超时。身体没有死亡，因此“死亡后重生并继续”和“逐条读出死亡原因与其后的步骤”这两条没有读数。受击来源观察第一次在活体上留下出手者类型与实体代号，全部是史莱姆；非实体伤害和渲染不到出手者的场合仍没有读数。承诺的修订路径在活体上出现了一次，读侧不再带出被替换的旧行；关闭仍未出现。10 次本地后撤没有止住史莱姆的连续命中，模型调用从 6 秒拖到 105 秒，最后一次 120 秒超时；这与危险回答准入的具名阻断同源，不是本次新发现的缺陷。
 
 **按实与不声明**：这是普通本地运行记录，不是封存证据；只有一次运行，不能当作生存时长的分布。血量最后是 3.0，身体在运行结束时还活着，不能据此说下一次受击也会活下来。目标没有达成，工作台只放进世界，没有用它合成。承诺修订只读到一次，修订后的下一会话恢复包没有单独跑一次，重读用的是同一个读侧函数；关闭后的行为仍未验证。
+
+## 六之八十九、同夜第三次运行：史莱姆从五格外走近，本地保护等到三格才动，Kin 被击杀（2026-12-09，本机受控 1.20.1，run `584a577a…`）
+
+**背景**：这是 TLS 终止点证书过期后的第三次运行。前两次在同夜各在 29 到 35 毫秒内按 `TRANSPORT_FAILURE` 退出（`status_code: null`，1 次调用、0 步），容器内实测 HTTPS GET 报 `CERTIFICATE_VERIFY_FAILED`：叶子证书与 CA 都在 14:57:44Z 过期。重新生成 CA 与服务器证书、重建 `minekin-runner:local-tls`、重启 socat 后，本次运行从 8790 端口加入并跑通。
+
+**环境与命令**：检出 `b16bdaa`（main），normal 难度，64 步上限、700 秒等待、费用上限 5000，卷 `minekin-local-demo2`、Kin `kin-3x3-fresh-20261002`、TLS 终止点 172.17.0.1:3443：
+
+```bash
+MINEKIN_RUNNER_IMAGE=minekin-runner:local-tls uv run python tools/run_real_model_demo.py --log .tmp/model-run-live-answer-record-3.log --bundle-profile /src/tests/fixtures/runtime-input/bundle-candidate-1.20.1.json --steps 64 --wait-seconds 700 --difficulty normal --cost-cap-micro 5000
+```
+
+**读数**：run `584a577a…`、会话 `578ad0d3…`、server run-35；15:06:40.9Z 开始，约 63 秒后按 `PLAYER_DEAD` 停下，15:07:44 受控服务器日志一行 “minekin was slain by Slime”。4 次调用（5.4、4.8、17.3 秒成功，10.3 秒按 `CANCELLED` 停下），花费 100，3 步确认，`goal_met: false`，`danger_window: {"calls": 0, "danger_tolerated": 0}`。
+
+**步序**：第 1 代模型回答 `break_seen_block` 确认（tick 457→643），第 2 代 `collect_dropped` 确认（tick 643→764）；第 4 代本地后撤（`hold_seconds: 4.0`）从 tick 951 起，结果 `UNKNOWN / RETREAT_NOT_CONFIRMED`；第 6 代本地后撤从 tick 1237 起，确认移动 5.36 格（tick 1237→1259）。之后身体死亡，没有更多步。回答记录：第 1、2 代被采纳（砍原木、拾取），第 3 代 `turn_to`（转向找更多原木）在返回时按 `CANCELLED` 丢弃；运行文档的条目都不带承诺字段。
+
+**用户在主视角看到的表现**：进入世界后约七到八秒才点击挖掘，挖掘后约四到五秒才走下一步；史莱姆从远处走近并打了一下，身体还站着三四秒；之后向前跑但不转身，又停住，史莱姆追上连续命中，最后死亡。运行文档能对上的是：调用耗时 4.8 到 17.3 秒，身体只有 3 个确认步；本地后撤先失败一次（`RETREAT_NOT_CONFIRMED`），再确认一次 5.36 格，之后死亡。主视角的秒数与 tick 不能逐帧对齐，这里只把两种读数并排写出。
+
+**判定**：这次运行暴露的是本地保护触发口径的缺陷，不是会话层错误。`feasible_skills` 早就在 8 格威胁范围内给出 `retreat`，但调用进行中的保护门只认 3 格内挥击距离（`attackable_hostile`），本地保护行也只认掉血、重生和 3 格内；史莱姆在 5 格左右时，offer 里有后撤，等待却不会去取，身体因此站在原处直到被打。修正见 `S4-DANGER-VISIBLE-THREAT-001`（执行计划追加八十二）：等待的门与 offer 同边，8 格内可见即触发；已确认一步后的 3 秒间隔不变；交付回答的边界保持窄行。本记录只描述修复前的这次运行。
+
+**按实与不声明**：这是普通本地运行记录，不是封存证据；一次运行，不能当作分布。前两次运行的失败是 TLS 证书过期，与 Kin 行为无关；它们的 29 到 35 毫秒、0 步日志留在 `.tmp/model-run-live-answer-record.log` 与 `-2.log`。修复后还没有活体读数，史莱姆在 5 格外时身体是否转身离开、连续后撤是否止住追击，都要等下一次运行。Dashboard 与大屏的呈现质量没有在这次改动里处理。

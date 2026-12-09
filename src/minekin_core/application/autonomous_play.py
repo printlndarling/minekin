@@ -61,9 +61,9 @@ from minekin_core.application.world_skills import (
 from minekin_core.domain.danger_catalog import (
     DAMAGE_TAKEN,
     HOSTILE_CLOSED_IN,
-    attackable_hostile,
     danger_reason,
     hostiles_closed_in,
+    nearest_hostile,
 )
 from minekin_core.domain.perception import WorldObservationValue
 from minekin_core.domain.world_actions import (
@@ -681,16 +681,17 @@ async def run_autonomous_loop(
             )
         )
         # While the call is in flight the body is not waiting on it. Damage already being
-        # taken, a fresh respawn, or a hostile a swing could reach buys the same bounded
-        # retreat the danger watch would have taken after the call returned; the step is
-        # local, stays inside the same step budget, and is filed through the same post-step
-        # checks as a model's step. A hostile already inside reach when the model was asked
-        # counts too: the answer can outlive the body it is being asked for, and the four
-        # 2026-12-09 night runs left that fact waiting on the model every time. The first
-        # such step of a wait may go at once; after a confirmed protection step the next
-        # one waits `PROTECTION_STEP_INTERVAL_S`, while new damage and a newly closed-in
-        # hostile still trigger immediately. The answer that arrives afterwards still goes
-        # through the watch and the invalidation checks below.
+        # taken, a fresh respawn, or any hostile the client renders inside the eight-block
+        # threat range buys the same bounded retreat the danger watch would have taken after
+        # the call returned; the step is local, stays inside the same step budget, and is
+        # filed through the same post-step checks as a model's step. A visible hostile
+        # already there when the model was asked counts too: the answer can outlive the
+        # body it is being asked for, and the 2026-12-09 runs left that fact waiting on the
+        # model every time -- the third one stood while a slime crossed five blocks and hit
+        # it. The first such step of a wait may go at once; after a confirmed protection
+        # step the next one waits `PROTECTION_STEP_INTERVAL_S`, while new damage and a newly
+        # closed-in hostile still trigger immediately. The answer that arrives afterwards
+        # still goes through the watch and the invalidation checks below.
         protection_steps = 0
         last_protection_at: list[float | None] = [None]
         step_stop = None
@@ -724,12 +725,14 @@ async def run_autonomous_loop(
             new_hostile = bool(hostiles_closed_in(reading, latest_reading))
             if not new_damage and not new_hostile:
                 # The two new facts keep their immediate step. Everything else moves the
-                # body only for a hostile a swing could land on in the newest reading --
-                # including one the ask reading already carried, whose judgement the call
-                # may not survive to deliver. After a confirmed protection step that step
-                # waits one interval, so one unchanged in-reach fact cannot spend the
-                # budget at the poll cadence.
-                if attackable_hostile(latest_reading) is None:
+                # body for any hostile the client renders inside the threat range the offer
+                # already named -- not only one a swing could reach. The 2026-12-09 third
+                # live run lost the body to a slime that crossed five blocks while the call
+                # ran: the offer named retreat, the gate asked for swing reach, and the Kin
+                # stood until the hit. After a confirmed protection step that step waits one
+                # interval, so one unchanged visible fact cannot spend the budget at the
+                # poll cadence.
+                if nearest_hostile(latest_reading) is None:
                     continue
                 since = last_protection_at[0]
                 if since is not None and monotonic() - since < PROTECTION_STEP_INTERVAL_S:
